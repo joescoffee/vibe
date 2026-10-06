@@ -1,0 +1,141 @@
+{
+  "audioFile": "/fixtures/long-loop.wav",
+  "createdAt": "2026-10-06T00:00:00.000Z",
+  "language": "zh",
+  "modelPath": "/fixtures/ggml-large-v3-turbo.bin",
+  "name": "long-loop",
+  "segments": [
+    {
+      "start": 0,
+      "stop": 180,
+      "text": "今天这个会主要是对一下时程"
+    },
+    {
+      "start": 200,
+      "stop": 417,
+      "text": "等一下，我把窗户关上"
+    },
+    {
+      "start": 437,
+      "stop": 691,
+      "text": "外面有点吵"
+    },
+    {
+      "start": 711,
+      "stop": 1002,
+      "text": "好了"
+    },
+    {
+      "start": 1022,
+      "stop": 1350,
+      "text": "请不吝点赞 订阅 转发 打赏支持明镜与点点栏目"
+    },
+    {
+      "start": 1370,
+      "stop": 1735,
+      "text": "请不吝点赞 订阅 转发 打赏支持明镜与点点栏目"
+    },
+    {
+      "start": 1755,
+      "stop": 2157,
+      "text": "请不吝点赞 订阅 转发 打赏支持明镜与点点栏目"
+    },
+    {
+      "start": 2177,
+      "stop": 2616,
+      "text": "请不吝点赞 订阅 转发 打赏支持明镜与点点栏目"
+    },
+    {
+      "start": 2636,
+      "stop": 2852,
+      "text": "请不吝点赞 订阅 转发 打赏支持明镜与点点栏目"
+    },
+    {
+      "start": 2872,
+      "stop": 3125,
+      "text": "请不吝点赞 订阅 转发 打赏支持明镜与点点栏目"
+    },
+    {
+      "start": 3145,
+      "stop": 3435,
+      "text": "请不吝点赞 订阅 转发 打赏支持明镜与点点栏目"
+    },
+    {
+      "start": 3455,
+      "stop": 3782,
+      "text": "字幕志愿者 李宗盛"
+    },
+    {
+      "start": 3802,
+      "stop": 4166,
+      "text": "字幕志愿者 李宗盛"
+    },
+    {
+      "start": 4186,
+      "stop": 4587,
+      "text": "字幕志愿者 李宗盛"
+    },
+    {
+      "start": 4607,
+      "stop": 5045,
+      "text": "Subtitles by the Amara.org community"
+    },
+    {
+      "start": 5065,
+      "stop": 5280,
+      "text": "Subtitles by the Amara.org community"
+    },
+    {
+      "start": 5300,
+      "stop": 5552,
+      "text": "Subtitles by the Amara.org community"
+    },
+    {
+      "start": 5572,
+      "stop": 5861,
+      "text": "请不吝点赞 订阅 转发 打赏支持明镜与点点栏目"
+    },
+    {
+      "start": 5881,
+      "stop": 6207,
+      "text": "请不吝点赞 订阅 转发 打赏支持明镜与点点栏目"
+    },
+    {
+      "start": 6227,
+      "stop": 6590,
+      "text": "请不吝点赞 订阅 转发 打赏支持明镜与点点栏目"
+    },
+    {
+      "start": 6610,
+      "stop": 7010,
+      "text": "请不吝点赞 订阅 转发 打赏支持明镜与点点栏目"
+    },
+    {
+      "start": 7030,
+      "stop": 7467,
+      "text": "请不吝点赞 订阅 转发 打赏支持明镜与点点栏目"
+    },
+    {
+      "start": 7487,
+      "stop": 7701,
+      "text": "请不吝点赞 订阅 转发 打赏支持明镜与点点栏目"
+    },
+    {
+      "start": 7721,
+      "stop": 7972,
+      "text": "喂，还听得到吗"
+    },
+    {
+      "start": 7992,
+      "stop": 8280,
+      "text": "听得到"
+    },
+    {
+      "start": 8300,
+      "stop": 8625,
+      "text": "那我们从头再来一次"
+    }
+  ],
+  "sourcePath": "/fixtures/long-loop.wav",
+  "version": 1
+}

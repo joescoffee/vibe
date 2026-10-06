@@ -1,0 +1,86 @@
+{
+  "audioFile": "/fixtures/short-loop.wav",
+  "createdAt": "2026-10-06T00:00:00.000Z",
+  "language": "zh",
+  "modelPath": "/fixtures/ggml-large-v3-turbo.bin",
+  "name": "short-loop",
+  "segments": [
+    {
+      "start": 0,
+      "stop": 180,
+      "text": "录音开始了吗"
+    },
+    {
+      "start": 200,
+      "stop": 417,
+      "text": "开始了"
+    },
+    {
+      "start": 437,
+      "stop": 691,
+      "text": "那我先说一下进度"
+    },
+    {
+      "start": 711,
+      "stop": 1002,
+      "text": "这边的测试已经跑完了"
+    },
+    {
+      "start": 1022,
+      "stop": 1350,
+      "text": "结果我待会贴到群里"
+    },
+    {
+      "start": 1370,
+      "stop": 1735,
+      "text": "请不吝点赞 订阅 转发 打赏支持明镜与点点栏目"
+    },
+    {
+      "start": 1755,
+      "stop": 2157,
+      "text": "请不吝点赞 订阅 转发 打赏支持明镜与点点栏目"
+    },
+    {
+      "start": 2177,
+      "stop": 2616,
+      "text": "请不吝点赞 订阅 转发 打赏支持明镜与点点栏目"
+    },
+    {
+      "start": 2636,
+      "stop": 2852,
+      "text": "请不吝点赞 订阅 转发 打赏支持明镜与点点栏目"
+    },
+    {
+      "start": 2872,
+      "stop": 3125,
+      "text": "请不吝点赞 订阅 转发 打赏支持明镜与点点栏目"
+    },
+    {
+      "start": 3145,
+      "stop": 3435,
+      "text": "请不吝点赞 订阅 转发 打赏支持明镜与点点栏目"
+    },
+    {
+      "start": 3455,
+      "stop": 3782,
+      "text": "刚才那段是不是没收到声音"
+    },
+    {
+      "start": 3802,
+      "stop": 4166,
+      "text": "我看一下麦克风"
+    },
+    {
+      "start": 4186,
+      "stop": 4587,
+      "text": "现在可以了"
+    },
+    {
+      "start": 4607,
+      "stop": 5045,
+      "text": "好，那继续"
+    }
+  ],
+  "sourcePath": "/fixtures/short-loop.wav",
+  "version": 1
+}

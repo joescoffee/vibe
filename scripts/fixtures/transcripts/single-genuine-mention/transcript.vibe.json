@@ -1,0 +1,81 @@
+{
+  "audioFile": "/fixtures/single-genuine-mention.wav",
+  "createdAt": "2026-10-06T00:00:00.000Z",
+  "language": "zh",
+  "modelPath": "/fixtures/ggml-large-v3-turbo.bin",
+  "name": "single-genuine-mention",
+  "segments": [
+    {
+      "start": 0,
+      "stop": 180,
+      "text": "这一季的目标是把订阅转换率提上来"
+    },
+    {
+      "start": 200,
+      "stop": 417,
+      "text": "现在是多少"
+    },
+    {
+      "start": 437,
+      "stop": 691,
+      "text": "大概百分之二点一"
+    },
+    {
+      "start": 711,
+      "stop": 1002,
+      "text": "我们想做到三"
+    },
+    {
+      "start": 1022,
+      "stop": 1350,
+      "text": "主要是哪一步掉得最多"
+    },
+    {
+      "start": 1370,
+      "stop": 1735,
+      "text": "注册完到付款那一段"
+    },
+    {
+      "start": 1755,
+      "stop": 2157,
+      "text": "那边的表单太长了"
+    },
+    {
+      "start": 2177,
+      "stop": 2616,
+      "text": "可以先把非必填的拿掉"
+    },
+    {
+      "start": 2636,
+      "stop": 2852,
+      "text": "我试一下，下周给数据"
+    },
+    {
+      "start": 2872,
+      "stop": 3125,
+      "text": "行，另外活动页的文案也要重写"
+    },
+    {
+      "start": 3145,
+      "stop": 3435,
+      "text": "文案我来找人写"
+    },
+    {
+      "start": 3455,
+      "stop": 3782,
+      "text": "预算够吗"
+    },
+    {
+      "start": 3802,
+      "stop": 4166,
+      "text": "够，上个月还有剩"
+    },
+    {
+      "start": 4186,
+      "stop": 4587,
+      "text": "好，那先这样"
+    }
+  ],
+  "sourcePath": "/fixtures/single-genuine-mention.wav",
+  "version": 1
+}
