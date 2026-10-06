@@ -231,6 +231,21 @@ task transcript-quality {
     uv run scripts/transcript_quality.py ~/Documents/Vibe
 }
 
+# The gating half of the above, over the committed corpus in `scripts/fixtures/transcripts/`.
+#
+# `--check-fixtures` compares measured numbers against `expected.json` rather than asking
+# for a verdict. A verdict cannot gate here, because the corpus has to contain loops to be
+# worth anything and a plain sweep exits 1 as soon as it finds one. Changing what the measure
+# counts turns it red and names the fixture and the field.
+#
+# `--self-test` is here because of what that independence costs. Setting MAX_CONSECUTIVE to 99
+# leaves all five fixture numbers untouched and the check green, measured. The self-test is the
+# only thing that notices, and until now it ran in no task at all.
+task transcript-fixtures {
+    uv run scripts/transcript_quality.py --check-fixtures scripts/fixtures/transcripts
+    uv run scripts/transcript_quality.py --self-test
+}
+
 # Check translation coverage against en-US.
 task check-i18n {
     uv run scripts/check_i18n.py
@@ -253,6 +268,7 @@ task ci {
     check-i18n
     test
     test-rust
+    transcript-fixtures
     # The improvement loop's two levers. Cheap, and a lever nobody checks is a lever that rots:
     # both self-tests exist to prove the thing can still fail.
     improve-selftest
