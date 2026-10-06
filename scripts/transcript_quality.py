@@ -87,7 +87,12 @@ def self_test() -> int:
     """
     cases = [
         ("clean speech", [{"text": t} for t in ("今天天氣不錯", "對啊", "那我們開始吧") * 5], 0),
-        ("one real mention", [{"text": "記得訂閱我們的頻道"}] + [{"text": "好的"}] * 12, 0),
+        # Simplified 订阅, and the expected value is 1 rather than 0. This case used to say
+        # traditional 訂閱, which `BOILERPLATE` does not list, so it measured 0 and asserted 0
+        # and proved nothing about either substring matching or a genuine mention. It was
+        # passing on a character-set accident. One mention is a run of one, two below the
+        # threshold, which is the actual claim worth holding.
+        ("one real mention", [{"text": "记得订阅我们的频道"}] + [{"text": "好的"}] * 12, 1),
         ("a loop", [{"text": "好的"}] * 5 + [{"text": "请不吝点赞 订阅 转发"}] * 8 + [{"text": "好的"}] * 3, 8),
     ]
     failures = 0
