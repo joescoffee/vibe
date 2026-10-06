@@ -26,22 +26,14 @@
       "blocked_by": "interacts with the non-speech trim and the ScratchFile guard in cmd/transcribe.rs; needs a design pass before code"
     },
     {
-      "id": "transcript-quality-fixtures",
-      "title": "The degenerate-repetition measure cannot gate anything in CI",
-      "found": "chorefile comment on task transcript-quality",
-      "detail": "The measure separates cleanly (runs of 6/16/19 against 0) and its self-test is wired into the loop. What it has no corpus for is CI: the only transcripts are the user's own projects folder, and there are no committed audio fixtures to run the engine over.",
-      "class": "test-infrastructure",
-      "routes_to": "eval.md",
-      "needs_human": false
-    },
-    {
       "id": "feature-map-gaps",
       "title": "verify-vibe's feature map covers none of six surfaces that have defects",
       "found": "deep review 2026-10-04, closing section",
       "detail": "Nothing in .claude/skills/verify-vibe/features/ covers dictation, meeting detection, the AI summary path, the local API server, model download, recording or settings. Six of those carried a severity-1 or severity-2 defect. The map's own principle -- that proving one entry point leaves the others unproven -- applies to the map.",
       "class": "verification",
-      "routes_to": "eval.md",
-      "needs_human": false
+      "routes_to": "feature.md",
+      "needs_human": false,
+      "$routing_note": "Was eval.md until 2026-10-06. That playbook spawns blinded candidate models and a judge to compare agent behaviour; it has nothing to do with building a check. Caught by reading it in full before following it."
     },
     {
       "id": "pwa-origin",
@@ -72,6 +64,25 @@
       "routes_to": "pause-safely.md",
       "needs_human": true,
       "human_decides": "whether to move the checkout out of ~/Downloads, or grant Full Disk Access to /bin/bash"
+    },
+    {
+      "id": "wire-fixture-gate-into-evaluator",
+      "title": "The transcript fixture gate runs in chore ci but not in the sixteen-gate evaluator",
+      "found": "nightly 2026-10-06, cycle 1",
+      "detail": "`chore transcript-fixtures` exists and `ci` calls it. `scripts/improve/evaluate.py` does not, so `chore gates` and the weekly workflow do not run it. Deliberately left out: PR #11 edits evaluate.py and a second edit would collide. Also fix the 'nine checks' description, which is wrong in chorefile:279 and evaluate.py:8 and has to move in both at once. Measured: `ci` expands to 15 commands, and it was already not nine before tonight.",
+      "class": "test-infrastructure",
+      "routes_to": "feature.md",
+      "needs_human": false,
+      "blocked_by": "PR #11 must land first; it holds evaluate.py"
+    },
+    {
+      "id": "fixture-at-sixteen",
+      "title": "No fixture pins the middle of the observed boilerplate range",
+      "found": "nightly 2026-10-06, cycle 1",
+      "detail": "The real positives measured 6, 16 and 19. The corpus has 6 and 19, so a regression that broke the measure only in the middle has no pin. One directory plus one row in expected.json.",
+      "class": "test-infrastructure",
+      "routes_to": "feature.md",
+      "needs_human": false
     }
   ]
 }
