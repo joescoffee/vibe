@@ -22,10 +22,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
 BACKLOG = HERE / "backlog.json"
 PLAYBOOKS = Path.home() / ".claude" / "skills" / "poteto-mode" / "playbooks"
 
@@ -36,6 +38,54 @@ def load() -> list[dict]:
     if not BACKLOG.is_file():
         raise SystemExit(f"BLOCKED  {BACKLOG} is missing; nothing was picked")
     return json.loads(BACKLOG.read_text(encoding="utf-8"))["items"]
+
+
+def night_branches() -> list[str]:
+    """Night branches that have not landed, newest first.
+
+    Read from git rather than remembered, because the thing being asked is what still exists.
+    """
+    listed = subprocess.run(["git", "for-each-ref", "--format=%(refname:short)", "refs/heads/improve/"],
+                            cwd=ROOT, capture_output=True, text=True)
+    if listed.returncode != 0:
+        return []
+    out = []
+    for ref in listed.stdout.split():
+        merged = subprocess.run(["git", "merge-base", "--is-ancestor", ref, "main"],
+                                cwd=ROOT, capture_output=True)
+        if merged.returncode != 0:
+            out.append(ref)
+    return sorted(out, reverse=True)
+
+
+def backlog_ids_at(ref: str) -> set[str] | None:
+    """The item ids in the backlog as that ref left it, or None when it cannot be read."""
+    shown = subprocess.run(["git", "show", f"{ref}:scripts/improve/backlog.json"],
+                           cwd=ROOT, capture_output=True, text=True)
+    if shown.returncode != 0:
+        return None
+    try:
+        return {i["id"] for i in json.loads(shown.stdout)["items"]}
+    except (json.JSONDecodeError, KeyError, TypeError):
+        return None
+
+
+def closed_elsewhere(here: set[str], elsewhere: dict[str, set[str]], base: set[str]) -> dict[str, str]:
+    """Items this backlog still lists that an unlanded night branch has already closed.
+
+    `base` is the backlog as trunk has it, and it is what makes the question answerable. Absent
+    from a night branch means one of two things: that night closed it, or this branch added it
+    after that night diverged. Only the first is a closure. The first version left `base` out and
+    immediately skipped an item discovered three minutes earlier on this very branch.
+
+    The backlog is this loop's memory and it lives on a branch. A night bases on main, so it
+    cannot see what the night before finished: on 2026-10-07 the loop was handed
+    `transcript-quality-fixtures`, which 2026-10-06 had completed, with routing that night had
+    already corrected. Repeating the work would have duplicated five commits and conflicted with
+    them. Until the night branches land, the only honest source for "already done" is the backlog
+    those branches carry.
+    """
+    return {item: ref for ref, ids in elsewhere.items() for item in sorted((here & base) - ids)}
 
 
 def check_routes(items: list[dict]) -> list[str]:
@@ -66,8 +116,40 @@ def main() -> int:
         good = check_routes(load())
         ok2 = good == []
         print(f"  {'ok' if ok2 else 'MISMATCH'}  the real backlog routes cleanly" + ("" if ok2 else f": {good}"))
-        print(f"self-test: {'PASS' if ok and ok2 else 'FAIL'}")
-        return 0 if (ok and ok2) else 1
+        cases = [
+            ("an item closed on an unlanded night is skipped",
+             {"a", "b"}, {"improve/1006": {"a"}}, {"a", "b"}, {"b": "improve/1006"}),
+            ("an item still open everywhere is offered",
+             {"a", "b"}, {"improve/1006": {"a", "b"}}, {"a", "b"}, {}),
+            ("no night branches means nothing is skipped",
+             {"a", "b"}, {}, {"a", "b"}, {}),
+            ("two nights, the newer one's closure counts too",
+             {"a", "b", "c"}, {"improve/1006": {"a", "b"}, "improve/1007": {"a", "b", "c"}},
+             {"a", "b", "c"}, {"c": "improve/1006"}),
+            # The case that caught the first version. `new` is not in trunk and not on the other
+            # night, because this branch discovered it. That is not a closure.
+            ("an item this branch just added is not treated as closed",
+             {"a", "new"}, {"improve/1006": {"a"}}, {"a"}, {}),
+            ("a closure and a discovery at once are told apart",
+             {"a", "b", "new"}, {"improve/1006": {"a"}}, {"a", "b"}, {"b": "improve/1006"}),
+        ]
+        ok3 = True
+        for name, here, elsewhere, base, want in cases:
+            got = closed_elsewhere(here, elsewhere, base)
+            good = got == want
+            ok3 &= good
+            print(f"  {'ok' if good else 'MISMATCH'}  {name}" + ("" if good else f": {got} != {want}"))
+
+        # The real repository, which is the case that caused this: if a night branch exists and
+        # has closed something, the live backlog must not offer it.
+        live = {i["id"] for i in load()}
+        real = {ref: ids for ref in night_branches() if (ids := backlog_ids_at(ref)) is not None}
+        print(f"  unlanded night branches seen: {sorted(real) or 'none'}")
+        for item_id, ref in closed_elsewhere(live, real, backlog_ids_at("main") or set()).items():
+            print(f"  would skip {item_id} (closed on {ref})")
+
+        print(f"self-test: {'PASS' if ok and ok2 and ok3 else 'FAIL'}")
+        return 0 if (ok and ok2 and ok3) else 1
 
     items = load()
     problems = check_routes(items)
@@ -79,8 +161,17 @@ def main() -> int:
         print(f"ok  {len(items)} items, every route resolves and none is banned")
         return 0
 
-    agent_items = [i for i in items if not i["needs_human"]]
-    human_items = [i for i in items if i["needs_human"]]
+    here = {i["id"] for i in items}
+    elsewhere = {ref: ids for ref in night_branches()
+                 if (ids := backlog_ids_at(ref)) is not None}
+    done = closed_elsewhere(here, elsewhere, backlog_ids_at("main") or set())
+    for item_id, ref in done.items():
+        print(f"skipping {item_id}: already closed on {ref}, which has not landed yet")
+    if done:
+        print()
+
+    agent_items = [i for i in items if not i["needs_human"] and i["id"] not in done]
+    human_items = [i for i in items if i["needs_human"] and i["id"] not in done]
 
     if args.all:
         for item in items:

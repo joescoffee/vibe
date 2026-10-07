@@ -13,7 +13,7 @@
     "`needs_human` marks what an agent must not decide alone. Deleting source, changing a",
     "deployment origin, and touching the user's own transcripts are not an agent's call."
   ],
-  "updated": "2026-10-06",
+  "updated": "2026-10-07",
   "items": [
     {
       "id": "normalize-on-import",
@@ -31,8 +31,9 @@
       "found": "chorefile comment on task transcript-quality",
       "detail": "The measure separates cleanly (runs of 6/16/19 against 0) and its self-test is wired into the loop. What it has no corpus for is CI: the only transcripts are the user's own projects folder, and there are no committed audio fixtures to run the engine over.",
       "class": "test-infrastructure",
-      "routes_to": "eval.md",
-      "needs_human": false
+      "routes_to": "feature.md",
+      "needs_human": false,
+      "$routing_note": "Was eval.md. That playbook spawns blinded candidate models and a judge to compare agent behaviour; it has nothing to do with building a check. Identical correction was made on improve/1006, so the two merge cleanly."
     },
     {
       "id": "feature-map-gaps",
@@ -40,8 +41,9 @@
       "found": "deep review 2026-10-04, closing section",
       "detail": "Nothing in .claude/skills/verify-vibe/features/ covers dictation, meeting detection, the AI summary path, the local API server, model download, recording or settings. Six of those carried a severity-1 or severity-2 defect. The map's own principle -- that proving one entry point leaves the others unproven -- applies to the map.",
       "class": "verification",
-      "routes_to": "eval.md",
-      "needs_human": false
+      "routes_to": "feature.md",
+      "needs_human": false,
+      "$routing_note": "Was eval.md. That playbook spawns blinded candidate models and a judge to compare agent behaviour; it has nothing to do with building a check. Identical correction was made on improve/1006, so the two merge cleanly."
     },
     {
       "id": "pwa-origin",
@@ -72,6 +74,16 @@
       "routes_to": "pause-safely.md",
       "needs_human": true,
       "human_decides": "whether to move the checkout out of ~/Downloads, or grant Full Disk Access to /bin/bash"
+    },
+    {
+      "id": "backlog-cannot-live-on-a-night-branch",
+      "title": "The loop's memory is on a per-night branch, so every night forgets the last one",
+      "found": "nightly 2026-10-07: route.py offered transcript-quality-fixtures, completed on improve/1006",
+      "detail": "A night bases on main and the backlog is a tracked file, so it carries main's version. Measured: main lists 6 items with transcript-quality-fixtures open and feature-map-gaps routed to eval.md; improve/1006 lists 8, that item closed and the routing corrected. The loop was handed five commits' worth of completed work. route.py now reads the backlog off every unlanded improve/* branch and skips what they closed, which stops the repetition but not the cause. Two further symptoms remain: a field-level correction on another branch is still invisible, and every night touches this file so any two night branches conflict in it by construction. The real split is item definitions in git, completion state in a machine-local ledger under the gitignored plans/improve/, written by `night.py finish`. That needs night.py, which PR #11 holds.",
+      "class": "test-infrastructure",
+      "routes_to": "bug-fix.md",
+      "needs_human": false,
+      "blocked_by": "PR #11 must land first; it holds night.py"
     }
   ]
 }
