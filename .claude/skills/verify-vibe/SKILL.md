@@ -248,7 +248,7 @@ Three config landmines before the first run, all live in the shipped `app_config
 - `transcription.modelOptions.init_prompt` is a long Traditional Chinese BCM glossary and will skew
   an English fixture. Clear it for the run and restore it after.
 - Writing `general.displayLanguage` **also rewrites the transcription language**:
-  `preference.tsx:371-376` runs `setModelOptions({… lang: displayLanguage.split('-')[0]})` on every
+  `preference.tsx:382-387` runs `setModelOptions({… lang: displayLanguage.split('-')[0]})` on every
   locale change. Pin the display language first, then re-pin `transcription.modelOptions.lang`, then
   read both back from the file before driving.
 
