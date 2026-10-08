@@ -13,7 +13,7 @@
     "`needs_human` marks what an agent must not decide alone. Deleting source, changing a",
     "deployment origin, and touching the user's own transcripts are not an agent's call."
   ],
-  "updated": "2026-10-07",
+  "updated": "2026-10-08",
   "items": [
     {
       "id": "normalize-on-import",
@@ -84,6 +84,43 @@
       "routes_to": "bug-fix.md",
       "needs_human": false,
       "blocked_by": "PR #11 must land first; it holds night.py"
+    },
+    {
+      "id": "night-branch-has-no-defined-base",
+      "title": "A night branches off whatever HEAD happens to be, not off a named trunk",
+      "found": "nightly 2026-10-08: improve/1008 was cut from improve/1007's tip, not from main",
+      "detail": "night.py:119-123 runs `git checkout -b improve/MMDD` with no start-point, and records `base` as HEAD after the checkout -- which is HEAD before it. `main` appears nowhere in the file. So the base is whichever branch was last checked out. Measured tonight: merge-base(main, improve/1008) is 51e57747, improve/1008 contains improve/1007's tip, and `git log main..improve/1008` shows last night's commit as though it were tonight's work. Two consequences. (1) A reviewer of one night's branch is shown another night's unreviewed commits, and the report's `from <base>` line calls that a base, which reads as a fork point from the trunk. (2) Whether an unlanded improvement survives to the next night depends on nobody moving HEAD: reviewing main this morning -- the natural thing to do -- would have cut tonight's branch from main and lost the route.py memory fix, re-running the exact repetition it was written to stop. The chaining that saved it tonight was luck, not design. Fix is to make the base explicit and recorded: branch from a named ref, refuse if that ref is not an ancestor, and say in the report what the branch is measured against.",
+      "class": "test-infrastructure",
+      "routes_to": "bug-fix.md",
+      "needs_human": false,
+      "blocked_by": "PR #11 must land first; it holds night.py"
+    },
+    {
+      "id": "doctor-healthchecks-the-first-port",
+      "title": "verify-vibe's `doctor` curls the first ready port it ever saw, not the live one",
+      "found": "reviewing feature-map-gaps, 2026-10-08",
+      "detail": "`cmd_doctor` takes `next((... for m in messages if 'vibe-server ready on port' in m), None)` (verify_vibe.py:267) over every log line since launch, so it binds the FIRST readiness line. `cmd_launch` instead overwrites `seen[key]` as it iterates (:186-192) and so ends with the newest. After any sidecar respawn -- an API toggle cycle, a cpu_variant change, a GPU fallback -- the two disagree by construction and `doctor` health-checks a dead port. This is a false-green generator inside the tool whose job is to refuse false greens: a BLOCKED or FAIL from a stale port reads as a sidecar fault. Fix is to take the last match, and to make the two call sites share one helper so they cannot drift again.",
+      "class": "verification",
+      "routes_to": "bug-fix.md",
+      "needs_human": false
+    },
+    {
+      "id": "settings-controls-have-no-accessible-names",
+      "title": "28 of 32 settings switches have no accessible name, and the close button has none either",
+      "found": "reviewing feature-map-gaps, 2026-10-08",
+      "detail": "Counted independently of the delegate, by parsing each `<Switch>` tag rather than by line regex: 32 instances under desktop/src/pages/settings/, 4 carrying `aria-label` (models.tsx:96, phone.tsx:274, recording.tsx:158, recording.tsx:165). `Switch` is a Radix root with no name of its own and the row label is a sibling div, not a `<label for>` (components/ui/switch.tsx:6-21, sections/shared.tsx:41-48). The settings close button has no `aria-label` either (pages/settings/page.tsx:146). Consequence for the loop: seven new feature specs all route around this with `config-set` plus a named-sibling assertion, so the workaround is now documented in seven places. Having SettingsRow pass its label down as the control's `aria-label` would retire all seven. A cheaper partial fix is to add `aria-checked` to ax.py's `_DUMP` attribute list (ax.py:184-190), which is why a switch's state is unreadable at all today.",
+      "class": "accessibility",
+      "routes_to": "feature.md",
+      "needs_human": false
+    },
+    {
+      "id": "models-folder-key-not-centralised",
+      "title": "`models_folder` is read in 12 files but is absent from config-keys.ts",
+      "found": "reviewing feature-map-gaps, 2026-10-08",
+      "detail": "CLAUDE.md states config keys are namespaced and centralised in desktop/src/lib/config-keys.ts -- 'add new ones there, not inline'. `grep` finds `models_folder` in 12 files across desktop/src and desktop/src-tauri/src and zero occurrences in config-keys.ts. Beyond the rule, it has a concrete cost already recorded in the feature map: verify-vibe has no restore path for the models folder, so `Change Models Folder` is listed unreachable partly because the key is not where the harness looks for keys.",
+      "class": "maintainability",
+      "routes_to": "refactoring.md",
+      "needs_human": false
     }
   ]
 }
