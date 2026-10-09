@@ -24,6 +24,7 @@ import argparse
 import json
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -38,6 +39,25 @@ def load() -> list[dict]:
     if not BACKLOG.is_file():
         raise SystemExit(f"BLOCKED  {BACKLOG} is missing; nothing was picked")
     return json.loads(BACKLOG.read_text(encoding="utf-8"))["items"]
+
+
+def is_closed(item: dict) -> bool:
+    """Whether this item has been finished, by the only record that survives a night.
+
+    `plans/improve/state.json` is rewritten at the start of every night, so the verdict a night
+    recorded is gone by the next one. The picker's other closure signal was "absent from that
+    branch's backlog", which worked on 2026-10-06 only because that night's agent happened to
+    delete the entry by hand. Nothing in the loop requires that, so on 2026-10-09 the picker
+    offered `feature-map-gaps` -- accepted and committed the night before, entry left in place.
+    Closure now says so in the file, in git, on the branch that did the work.
+    """
+    return bool(item.get("closed"))
+
+
+def open_ids(items: list[dict]) -> set[str]:
+    """The ids still open. A deleted entry and a closed entry are both absent from this set,
+    which is what lets `closed_elsewhere` treat either as a closure without knowing which."""
+    return {i["id"] for i in items if not is_closed(i)}
 
 
 def night_branches() -> list[str]:
@@ -59,13 +79,18 @@ def night_branches() -> list[str]:
 
 
 def backlog_ids_at(ref: str) -> set[str] | None:
-    """The item ids in the backlog as that ref left it, or None when it cannot be read."""
+    """The ids still OPEN in the backlog as that ref left it, or None when it cannot be read.
+
+    Open rather than all, so a branch that closed an item in place is indistinguishable here from
+    one that deleted the entry. Both mean "that night finished it", and `closed_elsewhere` wants
+    the same answer for both.
+    """
     shown = subprocess.run(["git", "show", f"{ref}:scripts/improve/backlog.json"],
                            cwd=ROOT, capture_output=True, text=True)
     if shown.returncode != 0:
         return None
     try:
-        return {i["id"] for i in json.loads(shown.stdout)["items"]}
+        return open_ids(json.loads(shown.stdout)["items"])
     except (json.JSONDecodeError, KeyError, TypeError):
         return None
 
@@ -100,12 +125,68 @@ def check_routes(items: list[dict]) -> list[str]:
     return problems
 
 
+def cmd_close(item_id: str, verdict: str | None, at: str | None = None) -> int:
+    """Write the closure into the backlog, where the next night will read it.
+
+    Idempotent on purpose (**principle-make-operations-idempotent**): closing an already-closed
+    item with the same verdict reports and succeeds, because the caller is a nightly script that
+    may be re-run after an interruption, and a second call must not become an error.
+    """
+    if verdict is None:
+        print("BLOCKED  --close needs --verdict", file=sys.stderr)
+        return 2
+    raw = json.loads(BACKLOG.read_text(encoding="utf-8"))
+    hit = next((i for i in raw["items"] if i["id"] == item_id), None)
+    if hit is None:
+        print(f"BLOCKED  no backlog item with id {item_id}", file=sys.stderr)
+        return 2
+    ref = at or "HEAD"
+    resolved = subprocess.run(["git", "rev-parse", "--short=8", f"{ref}^{{commit}}"],
+                              cwd=ROOT, capture_output=True, text=True)
+    if resolved.returncode != 0:
+        print(f"BLOCKED  {ref} is not a commit in this repository", file=sys.stderr)
+        return 2
+    commit = resolved.stdout.strip()
+    # Which branches contain that commit, so the record says where the work actually sits
+    # rather than where the closure happened to be typed.
+    contains = subprocess.run(["git", "branch", "--contains", commit, "--format=%(refname:short)"],
+                              cwd=ROOT, capture_output=True, text=True).stdout.split()
+    nights = [b for b in contains if b.startswith("improve/")]
+    branch = min(nights) if nights else (contains[0] if contains else "?")
+    if is_closed(hit):
+        was = hit["closed"]
+        if was.get("verdict") == verdict:
+            print(f"ok  {item_id} was already closed {verdict} at {was.get('commit')} "
+                  f"on {was.get('branch')}; nothing to do")
+            return 0
+        print(f"BLOCKED  {item_id} is already closed {was.get('verdict')} at {was.get('commit')}; "
+              f"refusing to overwrite it with {verdict}", file=sys.stderr)
+        return 2
+    # `recorded` is when the closure was written, which is not always the night that did the
+    # work -- an item finished before this mechanism existed is closed retroactively with --at.
+    hit["closed"] = {"verdict": verdict, "commit": commit, "branch": branch,
+                     "recorded": datetime.now().strftime("%Y-%m-%d")}
+    BACKLOG.write_text(json.dumps(raw, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(f"closed {item_id}: {verdict} at {commit} on {branch}")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--all", action="store_true", help="list the whole backlog")
     parser.add_argument("--check", action="store_true", help="validate every route and exit")
     parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--close", metavar="ID",
+                        help="record an item as finished, so no later night offers it again")
+    parser.add_argument("--verdict", choices=("ACCEPT", "REJECT", "BLOCKED"),
+                        help="required with --close")
+    parser.add_argument("--at", metavar="COMMIT",
+                        help="the commit that did the work, when it is not HEAD "
+                             "(closing an item finished on an earlier night)")
     args = parser.parse_args()
+
+    if args.close:
+        return cmd_close(args.close, args.verdict, args.at)
 
     if args.self_test:
         bad = [{"id": "probe", "routes_to": "autopilot-full.md"},
@@ -133,6 +214,34 @@ def main() -> int:
             ("a closure and a discovery at once are told apart",
              {"a", "b", "new"}, {"improve/1006": {"a"}}, {"a", "b"}, {"b": "improve/1006"}),
         ]
+        # The new half: closure stated in the file, and the equivalence the design rests on --
+        # a branch that closed an item in place must be indistinguishable, here, from one that
+        # deleted the entry. If that ever stops holding, `closed_elsewhere` silently stops
+        # skipping in-place closures and a finished item is offered again.
+        shape = [
+            ("an item with no closed key is open", {"id": "a"}, False),
+            ("an item with a closed record is closed",
+             {"id": "a", "closed": {"verdict": "ACCEPT", "commit": "deadbeef"}}, True),
+            ("an empty closed record does not count as closed", {"id": "a", "closed": {}}, False),
+        ]
+        ok4 = True
+        for name, item, want in shape:
+            got = is_closed(item)
+            good = got == want
+            ok4 &= good
+            print(f"  {'ok' if good else 'MISMATCH'}  {name}" + ("" if good else f": {got} != {want}"))
+
+        deleted = [{"id": "a"}]
+        in_place = [{"id": "a"}, {"id": "b", "closed": {"verdict": "ACCEPT", "commit": "c0ffee"}}]
+        same = open_ids(deleted) == open_ids(in_place) == {"a"}
+        ok4 &= same
+        print(f"  {'ok' if same else 'MISMATCH'}  deleting an entry and closing it in place read alike")
+        both = (closed_elsewhere({"a", "b"}, {"improve/1006": open_ids(deleted)}, {"a", "b"})
+                == closed_elsewhere({"a", "b"}, {"improve/1006": open_ids(in_place)}, {"a", "b"})
+                == {"b": "improve/1006"})
+        ok4 &= both
+        print(f"  {'ok' if both else 'MISMATCH'}  either shape of closure skips the item")
+
         ok3 = True
         for name, here, elsewhere, base, want in cases:
             got = closed_elsewhere(here, elsewhere, base)
@@ -148,8 +257,8 @@ def main() -> int:
         for item_id, ref in closed_elsewhere(live, real, backlog_ids_at("main") or set()).items():
             print(f"  would skip {item_id} (closed on {ref})")
 
-        print(f"self-test: {'PASS' if ok and ok2 and ok3 else 'FAIL'}")
-        return 0 if (ok and ok2 and ok3) else 1
+        print(f"self-test: {'PASS' if ok and ok2 and ok3 and ok4 else 'FAIL'}")
+        return 0 if (ok and ok2 and ok3 and ok4) else 1
 
     items = load()
     problems = check_routes(items)
@@ -158,25 +267,34 @@ def main() -> int:
             print(f"BLOCKED  {p}", file=sys.stderr)
         return 2
     if args.check:
-        print(f"ok  {len(items)} items, every route resolves and none is banned")
+        shut = sum(1 for i in items if is_closed(i))
+        print(f"ok  {len(items)} items ({len(items) - shut} open, {shut} closed), "
+              "every route resolves and none is banned")
         return 0
 
-    here = {i["id"] for i in items}
+    shut = [i for i in items if is_closed(i)]
+    for item in shut:
+        c = item["closed"]
+        print(f"skipping {item['id']}: closed {c.get('verdict')} at {c.get('commit')} "
+              f"on {c.get('branch')}")
+
+    here = open_ids(items)
     elsewhere = {ref: ids for ref in night_branches()
                  if (ids := backlog_ids_at(ref)) is not None}
     done = closed_elsewhere(here, elsewhere, backlog_ids_at("main") or set())
     for item_id, ref in done.items():
         print(f"skipping {item_id}: already closed on {ref}, which has not landed yet")
-    if done:
+    if done or shut:
         print()
 
-    agent_items = [i for i in items if not i["needs_human"] and i["id"] not in done]
-    human_items = [i for i in items if i["needs_human"] and i["id"] not in done]
+    skip = done.keys() | {i["id"] for i in shut}
+    agent_items = [i for i in items if not i["needs_human"] and i["id"] not in skip]
+    human_items = [i for i in items if i["needs_human"] and i["id"] not in skip]
 
     if args.all:
         for item in items:
-            owner = "HUMAN" if item["needs_human"] else "agent"
-            print(f"  {owner}  {item['id']:28} {item['class']:20} -> {item['routes_to']}")
+            owner = "closed" if is_closed(item) else ("HUMAN" if item["needs_human"] else "agent")
+            print(f"  {owner:6}  {item['id']:34} {item['class']:20} -> {item['routes_to']}")
         print(f"\n{len(agent_items)} an agent may start, {len(human_items)} need a decision first")
         return 0
 

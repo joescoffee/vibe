@@ -13,7 +13,7 @@
     "`needs_human` marks what an agent must not decide alone. Deleting source, changing a",
     "deployment origin, and touching the user's own transcripts are not an agent's call."
   ],
-  "updated": "2026-10-08",
+  "updated": "2026-10-09",
   "items": [
     {
       "id": "normalize-on-import",
@@ -43,7 +43,13 @@
       "class": "verification",
       "routes_to": "feature.md",
       "needs_human": false,
-      "$routing_note": "Was eval.md. That playbook spawns blinded candidate models and a judge to compare agent behaviour; it has nothing to do with building a check. Identical correction was made on improve/1006, so the two merge cleanly."
+      "$routing_note": "Was eval.md. That playbook spawns blinded candidate models and a judge to compare agent behaviour; it has nothing to do with building a check. Identical correction was made on improve/1006, so the two merge cleanly.",
+      "closed": {
+        "verdict": "ACCEPT",
+        "commit": "bb63e086",
+        "branch": "improve/1008",
+        "recorded": "2026-10-09"
+      }
     },
     {
       "id": "pwa-origin",
@@ -77,9 +83,9 @@
     },
     {
       "id": "backlog-cannot-live-on-a-night-branch",
-      "title": "The loop's memory is on a per-night branch, so every night forgets the last one",
-      "found": "nightly 2026-10-07: route.py offered transcript-quality-fixtures, completed on improve/1006",
-      "detail": "A night bases on main and the backlog is a tracked file, so it carries main's version. Measured: main lists 6 items with transcript-quality-fixtures open and feature-map-gaps routed to eval.md; improve/1006 lists 8, that item closed and the routing corrected. The loop was handed five commits' worth of completed work. route.py now reads the backlog off every unlanded improve/* branch and skips what they closed, which stops the repetition but not the cause. Two further symptoms remain: a field-level correction on another branch is still invisible, and every night touches this file so any two night branches conflict in it by construction. The real split is item definitions in git, completion state in a machine-local ledger under the gitignored plans/improve/, written by `night.py finish`. That needs night.py, which PR #11 holds.",
+      "title": "An ACCEPT does not close its item; only half of that is fixed",
+      "found": "nightly 2026-10-07, second half measured 2026-10-09",
+      "detail": "Original finding: a night bases on a branch and the backlog is a tracked file, so the loop could not see what the night before finished. route.py now reads every unlanded improve/* branch, which stopped the cross-branch half. The other half bit on 2026-10-09: `feature-map-gaps` was accepted and committed on improve/1008 and offered again the next night, because the picker's closure signal was 'absent from that branch's backlog' and an ACCEPT does not remove the entry. 2026-10-06 only worked because that night's agent deleted the entry by hand, which nothing requires. plans/improve/state.json is no help: it is rewritten at the start of every night, so the verdict is gone by the next one. Now fixed in route.py: `--close <id> --verdict V [--at COMMIT]` writes the closure into the backlog, and both the local and the cross-branch skip read it, with `open_ids` making a deleted entry and an in-place closure indistinguishable. WHAT REMAINS: nothing calls it automatically. `night.py finish --verdict ACCEPT` should invoke it in the same breath, so closure cannot depend on whoever is driving remembering a second command -- which is the exact failure mode just fixed, one level up. night.py is held by PR #11.",
       "class": "test-infrastructure",
       "routes_to": "bug-fix.md",
       "needs_human": false,
