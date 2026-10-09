@@ -137,6 +137,13 @@ Append to `items` with: `id`, `title`, `found` (who or what found it — a revie
 person), `detail`, `class`, `routes_to`, and `needs_human`. Run `uv run scripts/improve/route.py
 --check` to confirm the route resolves. `blocked_by` holds an item back without removing it.
 
+Do not hand-write `closed`. It is written by `route.py --close <id> --verdict ACCEPT [--at
+COMMIT]`, which records the verdict, the commit, the branch that holds the work and the date, and
+it is how a finished item stops being offered on later nights. ACCEPT is the only verdict that
+closes anything: a REJECT means the gate refused the change and `night.py` had the agent revert
+it, so the defect is still open. Nothing calls `--close` automatically yet, so run it after the
+commit that finishes an item.
+
 ## One environment variable decides whether cargo can run at all
 
 `VIBE_IMPROVE_TARGET_DIR` points cargo's target directory somewhere writable. Unset, cargo uses

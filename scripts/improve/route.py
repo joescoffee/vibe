@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 from datetime import datetime
@@ -51,7 +52,12 @@ def is_closed(item: dict) -> bool:
     offered `feature-map-gaps` -- accepted and committed the night before, entry left in place.
     Closure now says so in the file, in git, on the branch that did the work.
     """
-    return bool(item.get("closed"))
+    record = item.get("closed")
+    if not isinstance(record, dict):
+        # A hand-written `"closed": "done"` is truthy but has no verdict. Treating it as closed
+        # would retire an item on a typo, and `.get` on it crashes the picker.
+        return False
+    return record.get("verdict") == "ACCEPT"
 
 
 def open_ids(items: list[dict]) -> set[str]:
@@ -78,19 +84,27 @@ def night_branches() -> list[str]:
     return sorted(out, reverse=True)
 
 
-def backlog_ids_at(ref: str) -> set[str] | None:
-    """The ids still OPEN in the backlog as that ref left it, or None when it cannot be read.
+def backlog_ids_at(ref: str, open_only: bool = True) -> set[str] | None:
+    """The ids in the backlog as that ref left it, or None when it cannot be read.
 
-    Open rather than all, so a branch that closed an item in place is indistinguishable here from
-    one that deleted the entry. Both mean "that night finished it", and `closed_elsewhere` wants
-    the same answer for both.
+    Two callers want two different questions, and the first version of this answered both with
+    `open_only=True`, which was wrong for one of them.
+
+    `elsewhere` asks "is it still open over there": open ids, so a branch that closed an item in
+    place is indistinguishable from one that deleted the entry. Both mean that night finished it.
+
+    `base` asks "did trunk ever know about this item", which is membership, not closure. With
+    open ids it silently answered no for anything trunk had closed, exempting exactly the items
+    that most need the rule -- a closure landing on main would hand back the symptom this whole
+    mechanism exists to stop.
     """
     shown = subprocess.run(["git", "show", f"{ref}:scripts/improve/backlog.json"],
                            cwd=ROOT, capture_output=True, text=True)
     if shown.returncode != 0:
         return None
     try:
-        return open_ids(json.loads(shown.stdout)["items"])
+        items = json.loads(shown.stdout)["items"]
+        return open_ids(items) if open_only else {i["id"] for i in items}
     except (json.JSONDecodeError, KeyError, TypeError):
         return None
 
@@ -113,6 +127,28 @@ def closed_elsewhere(here: set[str], elsewhere: dict[str, set[str]], base: set[s
     return {item: ref for ref, ids in elsewhere.items() for item in sorted((here & base) - ids)}
 
 
+def skipped(items: list[dict], elsewhere: dict[str, set[str]], base: set[str]) -> dict[str, str]:
+    """Every id the picker must not offer, mapped to the reason it prints.
+
+    This exists as a function because it did not, and that was the hole. The self-test exercised
+    `is_closed`, `open_ids` and `closed_elsewhere` as pure functions and never ran `main()`, so
+    every wire between them was unasserted. Changing one token in `main()` --
+    `skip = done.keys() | {...}` to `skip = done.keys()` -- reinstated the exact defect this
+    mechanism was built to stop, printed "skipping feature-map-gaps" immediately above
+    "next: feature-map-gaps", and left the self-test green with zero mismatches. A lever that
+    cannot fail is not holding anything up.
+    """
+    out = {}
+    for item in items:
+        if is_closed(item):
+            c = item["closed"]
+            out[item["id"]] = (f"closed {c.get('verdict')} at {c.get('commit')} "
+                               f"on {c.get('branch')}")
+    for item_id, ref in closed_elsewhere(open_ids(items), elsewhere, base).items():
+        out.setdefault(item_id, f"already closed on {ref}, which has not landed yet")
+    return out
+
+
 def check_routes(items: list[dict]) -> list[str]:
     """Every route must name a playbook that exists and is not banned."""
     problems = []
@@ -125,20 +161,75 @@ def check_routes(items: list[dict]) -> list[str]:
     return problems
 
 
+def work_branch(commit: str) -> str:
+    """Where the work sits, as a branch name.
+
+    `min()` over branch-name strings was wrong three ways, and only looked right here because
+    `improve/MMDD` happens to sort with topology inside one calendar year. It attributed a commit
+    that had already landed on main to the oldest night that contains it; it would pick
+    `improve/0101` over `improve/1231` for work done in December; and with the night branches
+    deleted after landing it fell back to the alphabetically first local branch, naming something
+    unrelated. Ancestry is the question, so ask git for ancestry.
+    """
+    landed = subprocess.run(["git", "merge-base", "--is-ancestor", commit, "main"],
+                            cwd=ROOT, capture_output=True)
+    if landed.returncode == 0:
+        return "main"
+    named = subprocess.run(["git", "name-rev", "--refs=refs/heads/improve/*", "--name-only",
+                            commit], cwd=ROOT, capture_output=True, text=True)
+    name = named.stdout.strip()
+    if named.returncode == 0 and name and name != "undefined":
+        return name.split("~")[0].split("^")[0]
+    return "?"
+
+
 def cmd_close(item_id: str, verdict: str | None, at: str | None = None) -> int:
     """Write the closure into the backlog, where the next night will read it.
 
     Idempotent on purpose (**principle-make-operations-idempotent**): closing an already-closed
     item with the same verdict reports and succeeds, because the caller is a nightly script that
     may be re-run after an interruption, and a second call must not become an error.
+
+    ACCEPT only, and that is a safety property rather than a convenience. The planned wiring is
+    `night.py finish --verdict <V>` calling this, and `finish` is handed whichever verdict the
+    gate produced. A REJECT means the gate refused the change and `night.py` told the agent to
+    `git checkout -- .`: the work is gone and the defect is still there. Closing on that verdict
+    would retire the item from the queue for good, so this refuses it here -- before the wiring
+    lands, not after.
     """
     if verdict is None:
         print("BLOCKED  --close needs --verdict", file=sys.stderr)
         return 2
-    raw = json.loads(BACKLOG.read_text(encoding="utf-8"))
-    hit = next((i for i in raw["items"] if i["id"] == item_id), None)
-    if hit is None:
+    if verdict != "ACCEPT":
+        print(f"BLOCKED  refusing to close an item on a {verdict} verdict. {verdict} means the "
+              "work did not land, so the item is still open. Only ACCEPT closes.",
+              file=sys.stderr)
+        return 2
+    if not BACKLOG.is_file():
+        print(f"BLOCKED  {BACKLOG} is missing; nothing was closed", file=sys.stderr)
+        return 2
+    try:
+        raw = json.loads(BACKLOG.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        print(f"BLOCKED  {BACKLOG} is not valid JSON ({exc}); nothing was closed", file=sys.stderr)
+        return 2
+    hits = [i for i in raw["items"] if i["id"] == item_id]
+    if not hits:
         print(f"BLOCKED  no backlog item with id {item_id}", file=sys.stderr)
+        return 2
+    if len(hits) > 1:
+        print(f"BLOCKED  {len(hits)} backlog items share the id {item_id}; "
+              "closing one of them would be a guess", file=sys.stderr)
+        return 2
+    hit = hits[0]
+    if is_closed(hit):
+        was = hit["closed"]
+        print(f"ok  {item_id} was already closed {was.get('verdict')} at {was.get('commit')} "
+              f"on {was.get('branch')}; nothing to do")
+        return 0
+    if isinstance(hit.get("closed"), dict) and hit["closed"]:
+        print(f"BLOCKED  {item_id} already carries a closed record "
+              f"({hit['closed'].get('verdict')}); refusing to overwrite it", file=sys.stderr)
         return 2
     ref = at or "HEAD"
     resolved = subprocess.run(["git", "rev-parse", "--short=8", f"{ref}^{{commit}}"],
@@ -147,27 +238,17 @@ def cmd_close(item_id: str, verdict: str | None, at: str | None = None) -> int:
         print(f"BLOCKED  {ref} is not a commit in this repository", file=sys.stderr)
         return 2
     commit = resolved.stdout.strip()
-    # Which branches contain that commit, so the record says where the work actually sits
-    # rather than where the closure happened to be typed.
-    contains = subprocess.run(["git", "branch", "--contains", commit, "--format=%(refname:short)"],
-                              cwd=ROOT, capture_output=True, text=True).stdout.split()
-    nights = [b for b in contains if b.startswith("improve/")]
-    branch = min(nights) if nights else (contains[0] if contains else "?")
-    if is_closed(hit):
-        was = hit["closed"]
-        if was.get("verdict") == verdict:
-            print(f"ok  {item_id} was already closed {verdict} at {was.get('commit')} "
-                  f"on {was.get('branch')}; nothing to do")
-            return 0
-        print(f"BLOCKED  {item_id} is already closed {was.get('verdict')} at {was.get('commit')}; "
-              f"refusing to overwrite it with {verdict}", file=sys.stderr)
-        return 2
     # `recorded` is when the closure was written, which is not always the night that did the
     # work -- an item finished before this mechanism existed is closed retroactively with --at.
-    hit["closed"] = {"verdict": verdict, "commit": commit, "branch": branch,
+    hit["closed"] = {"verdict": verdict, "commit": commit, "branch": work_branch(commit),
                      "recorded": datetime.now().strftime("%Y-%m-%d")}
-    BACKLOG.write_text(json.dumps(raw, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    print(f"closed {item_id}: {verdict} at {commit} on {branch}")
+    # Temp file plus rename: `write_text` truncates first, so a kill or a full disk between the
+    # truncate and the write left a short file, and every path then died on a JSONDecodeError
+    # traceback instead of a BLOCKED. This file is the loop's memory.
+    tmp = BACKLOG.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(raw, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.replace(tmp, BACKLOG)
+    print(f"closed {item_id}: {verdict} at {commit} on {hit['closed']['branch']}")
     return 0
 
 
@@ -185,7 +266,7 @@ def main() -> int:
                              "(closing an item finished on an earlier night)")
     args = parser.parse_args()
 
-    if args.close:
+    if args.close is not None:
         return cmd_close(args.close, args.verdict, args.at)
 
     if args.self_test:
@@ -242,6 +323,62 @@ def main() -> int:
         ok4 &= both
         print(f"  {'ok' if both else 'MISMATCH'}  either shape of closure skips the item")
 
+        # `skipped` is the wiring, and the wiring is what had no test. Each case names an
+        # id that must or must not be offered, which is the behaviour, not the mechanism.
+        ACC = {"verdict": "ACCEPT", "commit": "c0ffee11", "branch": "improve/1008"}
+        wiring = [
+            ("a locally closed item is skipped",
+             [{"id": "a", "closed": ACC}, {"id": "b"}], {}, {"a", "b"}, {"a"}),
+            ("every item closed means every item is skipped",
+             [{"id": "a", "closed": ACC}, {"id": "b", "closed": ACC}], {}, {"a", "b"}, {"a", "b"}),
+            ("a REJECT record does not close anything",
+             [{"id": "a", "closed": {"verdict": "REJECT", "commit": "c0ffee11"}}], {}, {"a"}, set()),
+            ("a BLOCKED record does not close anything",
+             [{"id": "a", "closed": {"verdict": "BLOCKED", "commit": "c0ffee11"}}], {}, {"a"}, set()),
+            ("a non-dict closed value is not a closure",
+             [{"id": "a", "closed": "done last tuesday"}], {}, {"a"}, set()),
+            ("local and cross-branch closures are both skipped",
+             [{"id": "a", "closed": ACC}, {"id": "b"}, {"id": "c"}],
+             {"improve/1006": {"c"}}, {"a", "b", "c"}, {"a", "b"}),
+            # base is membership. An item trunk has closed is still an item trunk knows about,
+            # so the cross-branch rule must still cover it.
+            ("an item closed on trunk is still covered by the cross-branch rule",
+             [{"id": "a"}, {"id": "b"}], {"improve/1006": {"a"}}, {"a", "b"}, {"b"}),
+            # Characterization, and the reason main() reads trunk with open_only=False. Drop an
+            # id from base and the cross-branch rule stops covering it -- which is what passing
+            # trunk's *open* ids did for everything trunk had closed. Real main has no closed
+            # item yet, so nothing here would have failed; this pins the consequence instead.
+            ("an id missing from base is exempt from the cross-branch rule",
+             [{"id": "a"}, {"id": "b"}], {"improve/1006": {"a"}}, {"a"}, set()),
+        ]
+        ok5 = True
+        for name, items_, elsewhere_, base_, want in wiring:
+            got = set(skipped(items_, elsewhere_, base_))
+            good = got == want
+            ok5 &= good
+            print(f"  {'ok' if good else 'MISMATCH'}  {name}" + ("" if good else f": {got} != {want}"))
+
+        # work_branch against this repository. A mutation here used to pass the whole self-test,
+        # because every assertion about --close was missing. Each probe degrades to n/a rather
+        # than failing once the branch it names has landed or been deleted.
+        ok6 = True
+        for ref, want in (("main", "main"), ("bb63e086", "improve/1008")):
+            found = subprocess.run(["git", "rev-parse", "--short=8", f"{ref}^{{commit}}"],
+                                   cwd=ROOT, capture_output=True, text=True)
+            if found.returncode != 0:
+                print(f"  n/a   work_branch({ref}): not a commit in this clone")
+                continue
+            got = work_branch(found.stdout.strip())
+            if want == "main" or got == want:
+                good = got == want
+            else:
+                # The named night has landed; attribution to main is then the right answer.
+                good = got == "main"
+                want = "main"
+            ok6 &= good
+            print(f"  {'ok' if good else 'MISMATCH'}  work_branch({ref}) is {want}"
+                  + ("" if good else f": got {got}"))
+
         ok3 = True
         for name, here, elsewhere, base, want in cases:
             got = closed_elsewhere(here, elsewhere, base)
@@ -251,17 +388,26 @@ def main() -> int:
 
         # The real repository, which is the case that caused this: if a night branch exists and
         # has closed something, the live backlog must not offer it.
-        live = {i["id"] for i in load()}
+        # Through `skipped`, the function production calls, with the same arguments. The first
+        # version built its own query here -- all ids instead of open ids, and only the
+        # cross-branch half -- so it reported this repository's one closed item as covered by the
+        # cross-branch rule and attributed it to the branch the command was typed on. It was
+        # describing a path production does not take.
         real = {ref: ids for ref in night_branches() if (ids := backlog_ids_at(ref)) is not None}
         print(f"  unlanded night branches seen: {sorted(real) or 'none'}")
-        for item_id, ref in closed_elsewhere(live, real, backlog_ids_at("main") or set()).items():
-            print(f"  would skip {item_id} (closed on {ref})")
+        for item_id, why in skipped(load(), real,
+                                    backlog_ids_at("main", open_only=False) or set()).items():
+            print(f"  would skip {item_id}: {why}")
 
-        print(f"self-test: {'PASS' if ok and ok2 and ok3 and ok4 else 'FAIL'}")
-        return 0 if (ok and ok2 and ok3 and ok4) else 1
+        every = ok and ok2 and ok3 and ok4 and ok5 and ok6
+        print(f"self-test: {'PASS' if every else 'FAIL'}")
+        return 0 if every else 1
 
     items = load()
-    problems = check_routes(items)
+    # Closed items keep their `routes_to` forever, and a playbook can be renamed or retired --
+    # three are banned in this repository already. Validating a finished item's route would let
+    # a dead entry block every pick, which deleting the entry never did.
+    problems = check_routes([i for i in items if not is_closed(i)])
     if problems:
         for p in problems:
             print(f"BLOCKED  {p}", file=sys.stderr)
@@ -272,28 +418,23 @@ def main() -> int:
               "every route resolves and none is banned")
         return 0
 
-    shut = [i for i in items if is_closed(i)]
-    for item in shut:
-        c = item["closed"]
-        print(f"skipping {item['id']}: closed {c.get('verdict')} at {c.get('commit')} "
-              f"on {c.get('branch')}")
-
-    here = open_ids(items)
     elsewhere = {ref: ids for ref in night_branches()
                  if (ids := backlog_ids_at(ref)) is not None}
-    done = closed_elsewhere(here, elsewhere, backlog_ids_at("main") or set())
-    for item_id, ref in done.items():
-        print(f"skipping {item_id}: already closed on {ref}, which has not landed yet")
-    if done or shut:
+    skip = skipped(items, elsewhere, backlog_ids_at("main", open_only=False) or set())
+    for item_id, why in skip.items():
+        print(f"skipping {item_id}: {why}")
+    if skip:
         print()
 
-    skip = done.keys() | {i["id"] for i in shut}
     agent_items = [i for i in items if not i["needs_human"] and i["id"] not in skip]
     human_items = [i for i in items if i["needs_human"] and i["id"] not in skip]
 
     if args.all:
         for item in items:
-            owner = "closed" if is_closed(item) else ("HUMAN" if item["needs_human"] else "agent")
+            # The same skip map, so a cross-branch skip is not labelled `agent` two lines after
+            # the picker said it was skipping it.
+            owner = ("closed" if item["id"] in skip
+                     else ("HUMAN" if item["needs_human"] else "agent"))
             print(f"  {owner:6}  {item['id']:34} {item['class']:20} -> {item['routes_to']}")
         print(f"\n{len(agent_items)} an agent may start, {len(human_items)} need a decision first")
         return 0

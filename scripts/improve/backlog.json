@@ -13,7 +13,7 @@
     "`needs_human` marks what an agent must not decide alone. Deleting source, changing a",
     "deployment origin, and touching the user's own transcripts are not an agent's call."
   ],
-  "updated": "2026-10-09",
+  "updated": "2026-10-10",
   "items": [
     {
       "id": "normalize-on-import",
@@ -126,6 +126,15 @@
       "detail": "CLAUDE.md states config keys are namespaced and centralised in desktop/src/lib/config-keys.ts -- 'add new ones there, not inline'. `grep` finds `models_folder` in 12 files across desktop/src and desktop/src-tauri/src and zero occurrences in config-keys.ts. Beyond the rule, it has a concrete cost already recorded in the feature map: verify-vibe has no restore path for the models folder, so `Change Models Folder` is listed unreachable partly because the key is not where the harness looks for keys.",
       "class": "maintainability",
       "routes_to": "refactoring.md",
+      "needs_human": false
+    },
+    {
+      "id": "cross-branch-skip-goes-wrong-the-moment-anything-lands",
+      "title": "`base` is global but the question is per-branch, so landing one night makes older nights false-closure sources",
+      "found": "adversarial review of c3115d45, 2026-10-09; mechanism reproduced directly",
+      "detail": "`closed_elsewhere` computes `(here & base) - ids`, with `base` the backlog as trunk has it. `base` exists to answer 'did trunk ever know about this item', so that an item THIS branch invented is not mistaken for one another night closed. But trunk changes. The moment any night branch lands, trunk carries the items that branch added, and `base` can no longer tell 'improve/1006 closed this' from 'improve/1006 never saw this'. Reproduced with the real formula: base={a,b}, improve/1006={a}, here={a,b,x,y,z} skips only b; after a landing makes base={a,b,x,y,z} the same inputs skip b, x, y and z, all attributed to improve/1006, which only ever closed b. An independent review measured the same thing in a clone -- six items skipped citing improve/1006, which had closed one. This predates the closure work: the pre-fix route.py at 1f0cd153 skips the same six, so it comes from the 2026-10-07 cross-branch commit, whose message wrongly says the rule 'needed no change at all'. It has never fired because nothing has landed in five nights. The fix is to make base per-branch: for each night branch, read the backlog at that branch's fork point -- `git merge-base main <ref>` -- instead of at trunk's tip. Then 'absent from that branch' is measured against what that branch could have known. Do this before landing anything, because landing is what triggers it.",
+      "class": "test-infrastructure",
+      "routes_to": "bug-fix.md",
       "needs_human": false
     }
   ]
