@@ -46,6 +46,60 @@ READINESS_MARKERS = {
 }
 
 
+def newest_marker_value(messages: list[str], marker: str) -> str | None:
+    """The value carried by the NEWEST message holding `marker`, or None if none does.
+
+    Newest, not first. `log_entries` returns one launch window oldest-first, and the sidecar
+    marker fires once per *sidecar spawn*, not once per launch -- an API-toggle cycle, a
+    `cpu_variant` change or a GPU fallback puts two readiness lines in one window and only
+    the last port is live. gate1 kept the last (assignment in a loop) while gate2 took the
+    first (`next()`), so gate2 curled a dead port and called it `BLOCKED sidecar.health`.
+    This is the one place that decision is made.
+
+    It returns the value, not the line, because both producers log `<marker> <value>` --
+    `COMMIT HASH: {hash}` at setup.rs:128 and `vibe-server ready on port {port}` at
+    server/process.rs:264 -- so the two extractions it replaced (`rsplit(" ", 1)[-1]` for
+    the port, `split("COMMIT HASH:")[1].strip()` for the commit) were one operation written
+    twice. Returning the line would have left that second half free to drift.
+    """
+    for message in reversed(messages):
+        if marker in message:
+            return message.split(marker, 1)[1].strip()
+    return None
+
+
+def _function_source(source: str, name: str) -> str | None:
+    """The text of one top-level `def name(...)` in `source`, for the self-test's guard."""
+    start = source.find(f"\ndef {name}(")
+    if start < 0:
+        return None
+    body = source[start + 1:]
+    end = body.find("\ndef ")
+    return body if end < 0 else body[:end]
+
+
+def _structural_findings(source: str) -> list[str]:
+    """Every place a gate still reduces a readiness marker by itself, in `source`.
+
+    Scoped to `commit` and `sidecar`, the two markers whose *value* is read out. `webview`
+    is a presence test, so first-versus-last cannot apply to it.
+    """
+    findings = []
+    for name in ("cmd_launch", "cmd_doctor"):
+        body = _function_source(source, name)
+        if body is None:
+            findings.append(f"{name}: no longer a top-level function, so the guard cannot see it")
+            continue
+        if "newest_marker_value(" not in body:
+            findings.append(f"{name}: does not reduce through newest_marker_value")
+        if "next((" in body:
+            findings.append(f"{name}: still reduces with a bare next((")
+        for key in ("commit", "sidecar"):
+            if READINESS_MARKERS[key] in body:
+                findings.append(f"{name}: restates the {key} marker literal instead of "
+                                f"READINESS_MARKERS[{key!r}]")
+    return findings
+
 
 # ------------------------------------------------------------- lifecycle gates
 
@@ -169,7 +223,11 @@ def cmd_launch(args) -> None:
         json.dumps({"pid": proc.pid, "start_iso": start_iso}, indent=2), encoding="utf-8")
 
     deadline = time.monotonic() + args.timeout
-    seen: dict[str, str] = {}
+    # Which markers have appeared, not what they said. Holding the matching line here is
+    # what let this gate derive the port from it, which is the half that disagreed with
+    # gate2; a set cannot be read that way.
+    seen: set[str] = set()
+    messages: list[str] = []
     while time.monotonic() < deadline:
         # The single-instance plugin forwards argv to an existing app and exits. A dead
         # pid while a vibe still runs means we are not the owner.
@@ -185,24 +243,22 @@ def cmd_launch(args) -> None:
         except Blocked:
             time.sleep(0.4)
             continue
-        for entry in entries:
-            message = entry.get("fields", {}).get("message", "")
+        messages = [entry.get("fields", {}).get("message", "") for entry in entries]
+        for message in messages:
             for key, marker in READINESS_MARKERS.items():
                 if marker in message:
-                    seen[key] = message
+                    seen.add(key)
         if len(seen) == len(READINESS_MARKERS):
             break
         time.sleep(0.4)
 
-    missing = sorted(set(READINESS_MARKERS) - set(seen))
+    missing = sorted(set(READINESS_MARKERS) - seen)
     if missing:
         emit("BLOCKED", "gate1.launch", rc=1, pid=proc.pid,
              detail=f"missing readiness markers {missing}; saw {sorted(seen)}",
              source=str(newest_log() or CONFIG_DIR))
 
-    port = None
-    if "sidecar" in seen:
-        port = seen["sidecar"].rsplit(" ", 1)[-1]
+    port = newest_marker_value(messages, READINESS_MARKERS["sidecar"])
     emit("PASS", "gate1.launch", rc=0, pid=proc.pid, port=port,
          detail=f"markers={sorted(seen)}", source=str(newest_log()))
 
@@ -254,7 +310,7 @@ def cmd_doctor(args) -> None:
         emit("BLOCKED", "gate2.doctor", rc=1, detail=str(exc))
     messages = [e.get("fields", {}).get("message", "") for e in entries]
 
-    commit = next((m.split("COMMIT HASH:")[1].strip() for m in messages if "COMMIT HASH:" in m), None)
+    commit = newest_marker_value(messages, READINESS_MARKERS["commit"])
     if commit is None:
         checks.append(("BLOCKED", "build.identity", "no COMMIT HASH line in the newest log"))
     elif args.expect_commit and not commit.startswith(args.expect_commit[:8]):
@@ -264,7 +320,7 @@ def cmd_doctor(args) -> None:
     else:
         checks.append(("PASS", "build.identity", f"COMMIT HASH={commit}"))
 
-    port = next((m.rsplit(" ", 1)[-1] for m in messages if "vibe-server ready on port" in m), None)
+    port = newest_marker_value(messages, READINESS_MARKERS["sidecar"])
     if port is None:
         checks.append(("BLOCKED", "sidecar.health", "no port line in the log"))
     else:
@@ -430,8 +486,65 @@ def cmd_fixture(args) -> None:
          detail=f"bytes={out.stat().st_size}, sha256={digest[:16]}, text={text!r}", source=str(out))
 
 
-# ------------------------------------------------------------------------------- main
+def cmd_self_test(args) -> None:
+    """Prove the one readiness reduction picks the live line, on fixtures, with no app.
 
+    Touches no app, no config and no network, so it can run as a gate on any checkout.
+    """
+    sidecar, commit_marker = READINESS_MARKERS["sidecar"], READINESS_MARKERS["commit"]
+    # One launch window containing a sidecar respawn. 51001 died, 51002 is live.
+    respawn = [
+        "COMMIT HASH: 141cddb9",
+        "vibe-server ready on port 51001",
+        "checking path /Users/x/Library/Application Support/vibe/crash.txt",
+        "api server toggled off",
+        "vibe-server ready on port 51002",
+    ]
+    doctor = _function_source(Path(__file__).read_text(encoding="utf-8"), "cmd_doctor") or ""
+    cases: list[tuple[str, object, object]] = [
+        ("respawn in one window reduces to the live port",
+         newest_marker_value(respawn, sidecar), "51002"),
+        ("a single readiness line reduces to its own port",
+         newest_marker_value(["vibe-server ready on port 51001"], sidecar), "51001"),
+        ("no readiness line reduces to None",
+         newest_marker_value(["api server toggled off"], sidecar), None),
+        ("doctor branches on that None instead of extracting from it",
+         "if port is None:" in doctor and '"no port line in the log"' in doctor, True),
+        ("the commit hash comes off the same reduction, newest first",
+         newest_marker_value(["COMMIT HASH: aaaaaaaa", "COMMIT HASH: bbbbbbbb"], commit_marker),
+         "bbbbbbbb"),
+        # cmd/app.rs logs `checking path <dir>/crash.txt`, so this marker ends its line and
+        # its value is the empty string. A presence test that read the value for truth would
+        # call the webview absent and block gate1 on a marker that was there.
+        ("a marker at the end of its line yields an empty value, not None",
+         newest_marker_value(respawn, READINESS_MARKERS["webview"]), ""),
+        ("no gate reduces a readiness marker on its own any more",
+         _structural_findings(Path(__file__).read_text(encoding="utf-8")), []),
+    ]
+
+    # The guard above is only worth its PASS if it fails on a known-bad instance. This is
+    # the pre-fix shape of the two call sites: neither reaches the shared reduction, and
+    # doctor restates both markers inside its own `next((`.
+    known_bad = (
+        '\ndef cmd_launch(args) -> None:\n'
+        '    pass\n'
+        '\ndef cmd_doctor(args) -> None:\n'
+        '    commit = next((m.split("COMMIT HASH:")[1].strip() for m in messages '
+        'if "COMMIT HASH:" in m), None)\n'
+        '    port = next((m.rsplit(" ", 1)[-1] for m in messages '
+        'if "vibe-server ready on port" in m), None)\n'
+    )
+    bad = _structural_findings(known_bad)
+    cases.append(("the guard reports both pre-fix call sites",
+                  sorted({f.split(":")[0] for f in bad}), ["cmd_doctor", "cmd_launch"]))
+
+    rows = [{"case": name, "observed": observed, "expected": expected,
+             "ok": observed == expected} for name, observed, expected in cases]
+    bad_rows = [r for r in rows if not r["ok"]]
+    verdict = "FAIL" if bad_rows else "PASS"
+    emit(verdict, "self-test", rc=1 if bad_rows else 0,
+         detail=f"{len(rows) - len(bad_rows)} of {len(rows)} cases passed",
+         cases=rows, source=str(Path(__file__)))
 
 
 # ------------------------------------------------------------------------- main
@@ -498,6 +611,8 @@ def main() -> None:
     p.add_argument("--text", default="The quick brown fox jumps over the lazy dog. "
                                      "Verification run for the Vibe transcripts store.")
     p.set_defaults(func=cmd_fixture)
+
+    sub.add_parser("self-test").set_defaults(func=cmd_self_test)
 
     args = parser.parse_args()
     try:

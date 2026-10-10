@@ -107,15 +107,30 @@ detects exactly that and reports `BLOCKED`, not a crash.
 
 | Marker | Target | Proves |
 |---|---|---|
-| `COMMIT HASH: <sha>` | `vibe::setup` (`setup.rs:119`) | build identity |
+| `COMMIT HASH: <sha>` | `vibe::setup` (`setup.rs:128`) | build identity |
 | `vibe-server ready on port N` | `vibe::server::process` (`process.rs:264`) | sidecar up, and the live port |
-| `checking path …/crash.txt` | `vibe::cmd::app` (`app.rs:144`) | **React actually mounted** |
+| `checking path …/crash.txt` | `vibe::cmd::app` (`app.rs:173`) | **React actually mounted** |
 
 The third is the only line that proves the webview is alive; `Non CLI mode` only proves a window
 was requested.
 
 The sidecar port comes from the log, **not** from `app_config.json` — there is no `api.baseUrl` key
 unless the user has switched the API server on.
+
+**The newest line wins, and that is the whole of `newest_marker_value`.** The sidecar marker fires
+once per *sidecar spawn* while a launch window is one *app* start, so an API-toggle cycle, a
+`cpu_variant` change or a GPU fallback leaves two readiness lines in one window and only the last
+port is live. `launch` and `doctor` used to disagree about this by construction — `launch` kept the
+last match (assignment in a loop), `doctor` took the first (`next()`) — so after any respawn
+`doctor` curled a dead port and reported `BLOCKED sidecar.health` with `curl rc=7`, which reads as a
+sidecar fault rather than a harness bug. Both now reduce through the one helper. Note that the
+`crash.txt` marker ends its line, so its value is the empty string, not `None`: a presence test,
+never a value test.
+
+`verify_vibe.py self-test` proves that reduction on fixtures, with no app, no config and no network,
+and is the `verify.selftest` gate in `scripts/improve/evaluate.py`. One of its cases is structural —
+it re-reads this file's own source and fails if either gate starts reducing a readiness marker on
+its own again.
 
 ## Doctor
 

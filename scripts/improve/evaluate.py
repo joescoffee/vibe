@@ -86,6 +86,7 @@ def gates() -> list[Gate]:
         Gate("frontend.lint",      ["pnpm", "exec", "eslint", "src"], d, needs="pnpm"),
         Gate("i18n",               ["uv", "run", "scripts/check_i18n.py"], ROOT, needs="uv"),
         Gate("quality.selftest",   ["uv", "run", "scripts/transcript_quality.py", "--self-test"], ROOT, needs="uv"),
+        Gate("verify.selftest",    ["uv", "run", ".claude/skills/verify-vibe/verify_vibe.py", "self-test"], ROOT, needs="uv"),
         Gate("root.fmt",           ["cargo", "fmt", "--manifest-path", "Cargo.toml", "--all", "--", "--check"], ROOT, "root", "cargo"),
         Gate("root.clippy",        ["cargo", "clippy", "--manifest-path", "Cargo.toml", "--all-targets", "--", "-D", "warnings"], ROOT, "root", "cargo"),
         Gate("root.test",          ["cargo", "test", "--manifest-path", "Cargo.toml", "--all"], ROOT, "root", "cargo"),
