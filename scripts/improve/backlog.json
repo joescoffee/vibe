@@ -108,7 +108,13 @@
       "detail": "`cmd_doctor` takes `next((... for m in messages if 'vibe-server ready on port' in m), None)` (verify_vibe.py:267) over every log line since launch, so it binds the FIRST readiness line. `cmd_launch` instead overwrites `seen[key]` as it iterates (:186-192) and so ends with the newest. After any sidecar respawn -- an API toggle cycle, a cpu_variant change, a GPU fallback -- the two disagree by construction and `doctor` health-checks a dead port. This is a false-green generator inside the tool whose job is to refuse false greens: a BLOCKED or FAIL from a stale port reads as a sidecar fault. Fix is to take the last match, and to make the two call sites share one helper so they cannot drift again.",
       "class": "verification",
       "routes_to": "bug-fix.md",
-      "needs_human": false
+      "needs_human": false,
+      "closed": {
+        "verdict": "ACCEPT",
+        "commit": "e4242ea5",
+        "branch": "improve/1010",
+        "recorded": "2026-10-10"
+      }
     },
     {
       "id": "settings-controls-have-no-accessible-names",
