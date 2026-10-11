@@ -123,7 +123,13 @@
       "detail": "Counted independently of the delegate, by parsing each `<Switch>` tag rather than by line regex: 32 instances under desktop/src/pages/settings/, 4 carrying `aria-label` (models.tsx:96, phone.tsx:274, recording.tsx:158, recording.tsx:165). `Switch` is a Radix root with no name of its own and the row label is a sibling div, not a `<label for>` (components/ui/switch.tsx:6-21, sections/shared.tsx:41-48). The settings close button has no `aria-label` either (pages/settings/page.tsx:146). Consequence for the loop: seven new feature specs all route around this with `config-set` plus a named-sibling assertion, so the workaround is now documented in seven places. Having SettingsRow pass its label down as the control's `aria-label` would retire all seven. Corrected while fixing this, 2026-10-11: the note used to propose adding `aria-checked` to ax.py's `_DUMP` list as a cheaper partial fix, on the premise that a switch's state is unreadable today. Both halves are wrong. `_DUMP` already records `AXValue` (ax.py:187), which *is* the AX mapping of `aria-checked` -- there is no such AX attribute to add -- and settings-round-trip.md:78 already said so. What is true is narrower: state reaches `dump` and not `exists`/`press`, which return only AXRole and AXTitle (ax.py:158,171). Also seven, not eight: six specs carry the workaround, the seventh match was features/README.md, the index.",
       "class": "accessibility",
       "routes_to": "feature.md",
-      "needs_human": false
+      "needs_human": false,
+      "closed": {
+        "verdict": "ACCEPT",
+        "commit": "74fb4a6d",
+        "branch": "improve/1011",
+        "recorded": "2026-10-12"
+      }
     },
     {
       "id": "models-folder-key-not-centralised",
