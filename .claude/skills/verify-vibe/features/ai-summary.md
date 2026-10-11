@@ -20,8 +20,9 @@ request (`client.ts:249-252`), and `autoOnFinish` fires on every completed job
 ## Sub-features
 
 - `ai-pin-local` — config-only; the precondition for the rest.
-- `ai-enable-summary` — config-only. The switches in `ai.tsx` (`:83,:87,:94`) and `ai-prompt.tsx:72` have no `aria-label`,
-  so set the key and read a named sibling.
+- `ai-enable-summary` — the switches in `ai.tsx` (`:83,:87,:94`) and `ai-prompt.tsx:72` inherit their row label as an
+  `aria-label`, so `--name` now reaches them. `config-set` plus a named sibling is still the cheaper oracle for the round
+  trip, but the switch is no longer the reason to prefer it.
 - `ai-platform-fields` — drivable, read-only. The rows present are the oracle that the write landed.
 - `ai-check-fails-closed` — drivable. `Run check` against a closed port must land on `Check failed`.
 - `ai-summarize-success` — **BLOCKED every run.** Needs an endpoint answering Ollama's `/api/generate` streamed and not

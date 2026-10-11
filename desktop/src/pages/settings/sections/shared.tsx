@@ -1,6 +1,7 @@
 import type { ComponentProps, ReactNode } from 'react'
 import { cn } from '~/lib/style'
 import { Button } from '~/components/ui/button'
+import { ControlLabelProvider } from '~/components/ui/control-label'
 import { Tooltip, TooltipContent, TooltipTrigger } from '~/components/ui/tooltip'
 import type { viewModel } from '../view-model'
 
@@ -47,7 +48,13 @@ function RowLabel({ label, description, clamp = true }: { label: ReactNode; desc
 	)
 }
 
-/** A single row: label (+ description) on the left, the control on the right. */
+/**
+ * A single row: label (+ description) on the left, the control on the right.
+ *
+ * The label is also the control's name, so it is published for the control to pick up. Only a
+ * plain string can be one: a `ReactNode` label has no text an attribute can carry, and coercing
+ * it would hand the accessibility tree something like `[object Object]`.
+ */
 export function SettingsRow({
 	label,
 	description,
@@ -64,12 +71,17 @@ export function SettingsRow({
 	return (
 		<div className={cn('flex min-h-[52px] items-center justify-between gap-4 px-4 py-2.5', className)}>
 			<RowLabel label={label} description={description} clamp={clampDescription} />
-			{children && <div className="flex shrink-0 items-center gap-1.5">{children}</div>}
+			{children && (
+				<div className="flex shrink-0 items-center gap-1.5">
+					<ControlLabelProvider label={typeof label === 'string' ? label : undefined}>{children}</ControlLabelProvider>
+				</div>
+			)}
 		</div>
 	)
 }
 
-/** A stacked row: label (+ description) on top, a full-width control below. */
+/** A stacked row: label (+ description) on top, a full-width control below. Publishes its label
+ * as the control's name on the same terms as `SettingsRow`. */
 export function SettingsField({
 	label,
 	description,
@@ -86,7 +98,7 @@ export function SettingsField({
 	return (
 		<div className={cn('space-y-2 px-4 py-3', className)}>
 			{(label || description) && <RowLabel label={label} description={description} clamp={false} />}
-			{children}
+			<ControlLabelProvider label={typeof label === 'string' ? label : undefined}>{children}</ControlLabelProvider>
 			{footer && <div className="text-end text-xs text-muted-foreground">{footer}</div>}
 		</div>
 	)

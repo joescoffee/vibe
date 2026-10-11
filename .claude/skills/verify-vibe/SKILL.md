@@ -224,6 +224,13 @@ Prefer selectors in this order:
    i18n messages. They shift with the display language *and* with translation progress. The drop
    zone currently reads `將音訊、影片或資料夾拖曳至此 or click to browse your files` — half
    translated. Treat every name as volatile.
+
+   **A settings switch has no `aria-label` at its call site and is still named.** `SettingsRow` and
+   `SettingsField` publish their `label` through `ControlLabelContext` and `Switch` applies it as its
+   own `aria-label` (`components/ui/control-label.tsx`, `sections/shared.tsx`,
+   `components/ui/switch.tsx:8-27`). So the name to search for is the row's label, which is where to
+   look it up — not the switch's JSX. A `label` that is a `ReactNode` instead of a string publishes
+   nothing, and a name written at the call site wins over the published one.
 3. **Never coordinates.** The window sits at negative coordinates across a multi-display setup and
    `cliclick` is not installed. `AXScrollToVisible` before pressing; the Recents list is
    virtualized, so an off-screen row is *absent*, not merely unreadable.

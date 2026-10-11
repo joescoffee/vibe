@@ -9,9 +9,11 @@ adds **publication**: `set_api_base_url` (`server_cmd.rs:259`) writes `api.baseU
 `server/process.rs:277-279`) means "a process exists".
 
 > **Not yet driven.** Seeded from source reading. The `curl` half needs no AX and should hold as
-> written. The AX half does not: the Agents switch has no accessible name (`sections/api.tsx:18-22`)
-> and `--class-contains "scale-90"` is an unresolved guess. The first run must `dump` the section,
-> confirm the switch is inside the 14-level walk (`ax.py:177`), and fix the selector here.
+> written. The AX half is no longer blind: the Agents switch inherits its row label as an `aria-label`
+> (`sections/api.tsx:18-22`), so prefer `--name` over the `--class-contains "scale-90"` guess. That row
+> label is the *status*, so the name is `API server is running` or `API server is off` depending on
+> `api.baseUrl` — match whichever the precondition sets, not a fixed string. The first run must still
+> `dump` the section and confirm the switch is inside the 14-level walk (`ax.py:177`).
 
 It is in the map for the `Origin` guard `reject_browser_origins`
 (`server/crates/vibe-server/src/server/mod.rs:45-54`, layered at `:192`): the multipart transcription

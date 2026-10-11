@@ -68,7 +68,8 @@ $V dump       --run "$RUN" --step 33-dictation-off-again
   (`settings/page.tsx:75`), the segmented labels (`dictation.tsx:58-63`), `Change shortcut`
   (en-US:524, `shortcut-recorder.tsx:157`). Segments carry no `aria-pressed` (`dictation.tsx:23-32`),
   only class `bg-card text-foreground` (`:28`), so `exists` proves one renders, not that it is active.
-  No Switch has an accessible name (`dictation.tsx:69,75,110`, `components/ui/switch.tsx:6-21`).
+  Each Switch inherits its row label as an `aria-label` (`dictation.tsx:69,75,110`,
+  `components/ui/switch.tsx:8-27`), so `--name` reaches them; the segments beside them still carry no state.
 - **Pressing `Change shortcut` unregisters the global shortcut** (`hotkey.tsx:391-405`), hiding
   `Shortcut registered.` (`hotkey.tsx:412-414`); `Escape` cannot be sent. Finish with a chip, whose
   `pick()` closes capture (`shortcut-recorder.tsx:144-147`). Chips hold only `<kbd>` glyphs

@@ -28,7 +28,9 @@ Settings once reset on every real-build launch, `store:allow-entries` ungranted 
   (`evidence.py:232-251`); the refusal is the PASS.
 - `settings-analytics-not-live` — the one negative. `analytics_enabled` is read once into `useState`, saved non-atomically
   (`providers/preference.tsx:315,347-361`); an external edit never reaches that switch. Assert the absence.
-- `close-settings` — **not drivable.** No aria-label, `onMouseDown` only (`pages/settings/page.tsx:146`). `BLOCKED` every run.
+- `close-settings` — **name reachable, press still unproven.** `aria-label={m.modalClose()}` = "Close"
+  (`pages/settings/page.tsx:146`), so `--name "Close"` finds it. The handler is `onMouseDown` only and whether `AXPress`
+  reaches one has never been measured — attempt the press and record what happened, rather than reporting `BLOCKED` unexamined.
 
 ## How to get to it (user POV)
 
@@ -68,13 +70,18 @@ Writes mirror it: cache and screen update at once, the disk write debounces 300 
 
 ## Gotchas
 
-- **Accessible-name gap.** `Switch` is a bare `SwitchPrimitives.Root` with a sibling `<div>` label (`components/ui/switch.tsx:6-21`,
-  `sections/shared.tsx:41-48,51-70`): **32 instances, 4 named, 28 not.** The four, by aria-label and key: "Transcribe on the
-  CPU" / `model.noGpu` (en-US:111, `sections/models.tsx:96`); "Allow phone recordings" / handoff (en-US:541,
-  `sections/phone.tsx:274`); "Meeting detection" / `recording.meetingDetectionEnabled` (en-US:219, `sections/recording.tsx:158`);
-  "Transcribe recordings automatically" / `recording.autoTranscribeAfterRecording` (en-US:225, `sections/recording.tsx:165-169`).
-  For the other 28, `config-set` and read a named sibling. `--class-contains` on the shared Radix class (`switch.tsx:10`)
-  matches all 32 and takes the first: an ordinal guess.
+- **Where a switch's name comes from.** All **32 instances are named**: 4 at the call site, 28 inherited. `SettingsRow` and
+  `SettingsField` publish their `label` through `ControlLabelContext` and `Switch` applies it as its own `aria-label`
+  (`components/ui/control-label.tsx`, `sections/shared.tsx`, `components/ui/switch.tsx:8-27`), so the name a run searches for
+  is the row's own catalog string — `--name "Keep running in the tray"`, not an ordinal. A name written at the call site wins,
+  which is how the original four keep theirs: "Transcribe on the CPU" / `model.noGpu` (en-US:111, `sections/models.tsx:96`);
+  "Allow phone recordings" / handoff (en-US:541, `sections/phone.tsx:274`); "Meeting detection" /
+  `recording.meetingDetectionEnabled` (en-US:219, `sections/recording.tsx:158`); "Transcribe recordings automatically" /
+  `recording.autoTranscribeAfterRecording` (en-US:225, `sections/recording.tsx:165-169`).
+  Two limits survive. A row whose `label` is a `ReactNode` rather than a string publishes nothing — there is one such row with a
+  switch in it, `recording.tsx:157`, and its switch is one of the four named at the call site, so the gap is inert today.
+  And `--class-contains` on the shared Radix class (`switch.tsx:22`) still matches all 32 and takes the first, so it stays an
+  ordinal guess; prefer `--name`.
 - **Harness reading limits.** `dump` records only AXRole, AXTitle, AXDescription, AXValue and AXDOMClassList (`ax.py:184-190`), so
   `aria-current="page"` (`pages/settings/page.tsx:157`) is no oracle; the `<h2>` is (`:214`). Classes truncate at 120 chars
   (`ax.py:190`; inactive nav is 150) and `attr` sets no text item delimiters (`ax.py:105-113`), so a two-token `--class-contains`
