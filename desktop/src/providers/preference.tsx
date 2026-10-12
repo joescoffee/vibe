@@ -346,7 +346,7 @@ export function PreferenceProvider({ children }: { children: ReactNode }) {
 
 	useEffect(() => {
 		load(config.storeFilename).then((store) => {
-			store.get<boolean>('analytics_enabled').then((val) => {
+			store.get<boolean>(CONFIG_KEYS.analyticsEnabled).then((val) => {
 				if (val !== null && val !== undefined) {
 					setAnalyticsEnabledLocal(val)
 				}
@@ -356,7 +356,7 @@ export function PreferenceProvider({ children }: { children: ReactNode }) {
 	const setAnalyticsEnabled = async (value: boolean) => {
 		setAnalyticsEnabledLocal(value)
 		const store = await load(config.storeFilename)
-		await store.set('analytics_enabled', value)
+		await store.set(CONFIG_KEYS.analyticsEnabled, value)
 		await store.save()
 	}
 

@@ -75,7 +75,9 @@ pub async fn show_temp_path() -> Result<()> {
 pub fn get_models_folder(app_handle: tauri::AppHandle) -> Result<PathBuf> {
     let store = app_handle.store(STORE_FILENAME)?;
 
-    let models_folder = store.get("models_folder").and_then(|p| p.as_str().map(PathBuf::from));
+    let models_folder = store
+        .get(crate::cmd::config::MODELS_FOLDER_KEY)
+        .and_then(|p| p.as_str().map(PathBuf::from));
     if let Some(models_folder) = models_folder {
         tracing::debug!("models folder: {:?}", models_folder);
         return Ok(models_folder);

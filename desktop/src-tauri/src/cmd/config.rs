@@ -15,6 +15,12 @@ pub const CPU_VARIANT_KEY: &str = "server.cpuVariant";
 /// Config key holding the ffmpeg options object. Must match `CONFIG_KEYS.ffmpegOptions`.
 pub const FFMPEG_OPTIONS_KEY: &str = "transcription.ffmpegOptions";
 
+/// Config key holding the models directory. Must match `CONFIG_KEYS.modelsFolder`.
+///
+/// Flat and snake_case, unlike its neighbours: it predates the namespaced keys and renaming a
+/// released key needs a migration. `cmd::app::get_models_folder` is its only reader.
+pub const MODELS_FOLDER_KEY: &str = "models_folder";
+
 /// Which build of the engine's CPU backend to run.
 ///
 /// `Auto` lets the engine decide from CPUID. `Baseline` is for a machine that advertises

@@ -17,6 +17,7 @@ import { testConnection } from '~/lib/ai'
 import { UnlistenFn, listen } from '@tauri-apps/api/event'
 import { useNavigate } from 'react-router-dom'
 import { load } from '@tauri-apps/plugin-store'
+import { CONFIG_KEYS } from '~/lib/config-keys'
 import { useStoreValue } from '~/lib/use-store-value'
 import { collectLogs, getPrettyVersion, getVersionNumber } from '~/lib/logs'
 import { cleanupPartialDownloads, isModelFileUsable, listInstalledModels, type InstalledModel, type ModelMetadata } from '~/lib/model'
@@ -244,7 +245,7 @@ export function viewModel() {
 		const path = await open({ directory: true, multiple: false })
 		if (path) {
 			const store = await load(config.storeFilename)
-			await store.set('models_folder', path)
+			await store.set(CONFIG_KEYS.modelsFolder, path)
 			await store.save()
 			await loadModels()
 			await getDefaultModel()

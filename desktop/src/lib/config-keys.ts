@@ -26,6 +26,12 @@ export const CONFIG_KEYS = {
 	// Which build of the engine's CPU backend to run: auto, avx2, or baseline. Read by Rust at spawn.
 	cpuVariant: 'server.cpuVariant',
 	modelPromptDismissed: 'model.downloadPromptDismissed',
+	/**
+	 * Where model files are kept. Flat and snake_case because it predates the namespaced keys, and
+	 * a released key cannot be renamed without a migration. Rust reads it directly through
+	 * `MODELS_FOLDER_KEY` in `cmd/config.rs`; no React hook reads it at all.
+	 */
+	modelsFolder: 'models_folder',
 
 	// Transcription
 	modelOptions: 'transcription.modelOptions',

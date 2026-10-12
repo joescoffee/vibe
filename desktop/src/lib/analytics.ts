@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { load } from '@tauri-apps/plugin-store'
+import { CONFIG_KEYS } from '~/lib/config-keys'
 import { storeFilename } from '~/lib/config'
 import { getMediaDurationSeconds } from '~/lib/media'
 
@@ -19,7 +20,7 @@ type AnalyticsProps = Record<string, string | number>
 export async function trackAnalyticsEvent(eventName: string, props?: AnalyticsProps) {
 	try {
 		const store = await load(storeFilename)
-		const enabled = await store.get<boolean>('analytics_enabled')
+		const enabled = await store.get<boolean>(CONFIG_KEYS.analyticsEnabled)
 		if (enabled === false) {
 			return
 		}
