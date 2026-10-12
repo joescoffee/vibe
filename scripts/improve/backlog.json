@@ -138,7 +138,13 @@
       "detail": "CLAUDE.md states config keys are namespaced and centralised in desktop/src/lib/config-keys.ts -- 'add new ones there, not inline'. `models_folder` is absent from it. The '12 files' in the original title was wrong and is corrected here: that count was of `get_models_folder`, the Tauri command, which is a different thing. The key itself appeared at exactly two sites -- `settings/view-model.ts:247` writes it, `cmd/app.rs:78` reads it -- as two unlinked string literals across the FFI boundary, where every other shared key has a declaration on each side. Its concrete cost is recorded in the feature map: `known_config_keys` reads config-keys.ts, so `config-set` refuses the key and `Change Models Folder` has no restore path.",
       "class": "maintainability",
       "routes_to": "refactoring.md",
-      "needs_human": false
+      "needs_human": false,
+      "closed": {
+        "verdict": "ACCEPT",
+        "commit": "f456b3e4",
+        "branch": "improve/1012",
+        "recorded": "2026-10-12"
+      }
     },
     {
       "id": "cross-branch-skip-goes-wrong-the-moment-anything-lands",
