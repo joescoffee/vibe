@@ -30,7 +30,8 @@ Below, `settings/view-model.ts` is `desktop/src/pages/settings/view-model.ts`, `
   Finder, a browser and a native picker.
 - `models-change-folder` — **not drivable, two ways.** `open({ directory: true })`
   (`settings/view-model.ts:243-251`) and `open-panel` refuses non-files (`ax.py:385-386`); the
-  `models_folder` key is absent from `desktop/src/lib/config-keys.ts`, so `config-set` cannot restore it.
+  `models_folder` key now lives in `desktop/src/lib/config-keys.ts`, so `config-set` can set and
+  restore it -- the picker itself is what stays out of reach.
 - `models-download-prompt` — config-only, unreachable where a model exists. Needs a falsy
   `preference.modelPath` and an unset dismissed flag (`components/model-download-prompt.tsx:21`,
   `config-keys.ts:28`); `model.path = null` is re-derived from disk (`settings/view-model.ts:158-160`,

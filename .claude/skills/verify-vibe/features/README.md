@@ -45,7 +45,7 @@ unverifiable beats letting a neighbouring check stand in for it.
 | The content of a recording (`cmd/audio.rs:166-182`) | cpal opens the real input device and there is no synthetic source. The **save** is drivable; what the transcript says is not |
 | Pressing the settings close button (`pages/settings/page.tsx:146`) | It now carries `aria-label={m.modalClose()}`, so `--name "Close"` finds it — only the press is still out of reach. Its handler is `onMouseDown` only, and whether `AXPress` (`ax.py:156`) reaches a mousedown-only handler has never been measured. The attribute itself is verified by reading the diff, not by a run: rendering `SettingsPage` needs a router and several providers, which was disproportionate for one attribute |
 | An external edit to `analytics_enabled` (`providers/preference.tsx:347-355`) | Read once into `useState` behind an empty dep array (`:355`), so `config-changed` never reaches it. The one settings control where `config-set` provably does not show up |
-| `Change Models Folder` (`pages/settings/view-model.ts:243-251`) | A directory picker, and `open-panel` refuses a non-file `--path` (`ax.py:385-386`). `models_folder` is also absent from `config-keys.ts`, so there is no restore path either |
+| `Change Models Folder` (`pages/settings/view-model.ts:243-251`) | A directory picker, and `open-panel` refuses a non-file `--path` (`ax.py:385-386`). The picker is the whole of it now: `models_folder` reached `config-keys.ts`, so `config-set` can set and restore the key, and only the press is out of reach |
 | A real model download (`pages/setup/view-model.ts:143-145`) | Refused on cost, not capability: every download affordance navigates to `/setup`, which auto-starts a 1.6 GB transfer on mount |
 
 ## Not yet mapped

@@ -13,7 +13,7 @@
     "`needs_human` marks what an agent must not decide alone. Deleting source, changing a",
     "deployment origin, and touching the user's own transcripts are not an agent's call."
   ],
-  "updated": "2026-10-11",
+  "updated": "2026-10-12",
   "items": [
     {
       "id": "normalize-on-import",
@@ -133,9 +133,9 @@
     },
     {
       "id": "models-folder-key-not-centralised",
-      "title": "`models_folder` is read in 12 files but is absent from config-keys.ts",
+      "title": "`models_folder` is a config key that neither side declares",
       "found": "reviewing feature-map-gaps, 2026-10-08",
-      "detail": "CLAUDE.md states config keys are namespaced and centralised in desktop/src/lib/config-keys.ts -- 'add new ones there, not inline'. `grep` finds `models_folder` in 12 files across desktop/src and desktop/src-tauri/src and zero occurrences in config-keys.ts. Beyond the rule, it has a concrete cost already recorded in the feature map: verify-vibe has no restore path for the models folder, so `Change Models Folder` is listed unreachable partly because the key is not where the harness looks for keys.",
+      "detail": "CLAUDE.md states config keys are namespaced and centralised in desktop/src/lib/config-keys.ts -- 'add new ones there, not inline'. `models_folder` is absent from it. The '12 files' in the original title was wrong and is corrected here: that count was of `get_models_folder`, the Tauri command, which is a different thing. The key itself appeared at exactly two sites -- `settings/view-model.ts:247` writes it, `cmd/app.rs:78` reads it -- as two unlinked string literals across the FFI boundary, where every other shared key has a declaration on each side. Its concrete cost is recorded in the feature map: `known_config_keys` reads config-keys.ts, so `config-set` refuses the key and `Change Models Folder` has no restore path.",
       "class": "maintainability",
       "routes_to": "refactoring.md",
       "needs_human": false
@@ -156,6 +156,24 @@
       "detail": "The settings fix names a switch by publishing the row label from `SettingsRow` / `SettingsField`, so it reaches only switches rendered inside one. 41 `<Switch>` tags exist repo-wide; 32 are under desktop/src/pages/settings/ and all 32 are now named. Of the other 9, two carry their own `aria-label` and seven do not: advanced-transcribe.tsx:59,72,85, pages/main/components/quiet-row.tsx:17, retranscribe-dialog.tsx:16 and transcript-toolbar.tsx:90,94. None of those files imports `SettingsRow`, so none can inherit, and the settings change leaves their rendered output byte-identical on purpose. Each sits beside its own label text, so the fix is the same shape: give that layout a `ControlLabelProvider`, or name the switch at the call site where there is no row. `accessible-names.test.tsx` covers only the settings sections, so nothing currently fails on these.",
       "class": "accessibility",
       "routes_to": "feature.md",
+      "needs_human": false
+    },
+    {
+      "id": "settings-writes-the-config-file-behind-config-store",
+      "title": "Three call sites open a second handle on app_config.json and save it non-atomically",
+      "found": "fixing models-folder-key-not-centralised, 2026-10-12",
+      "detail": "`config-store.ts` exists so that every write to `app_config.json` goes through one cache, one cross-window notify, and `write_config_atomically` -- its own comment says the plugin's `save()` truncates first and that this file holds the LLM API keys and the handoff device credentials. Three places skip it and call `load(config.storeFilename)` themselves: `settings/view-model.ts:245-252` (changeModelsFolder), `providers/preference.tsx:348-361` (analytics_enabled, read and write) and `lib/analytics.ts:21-23`. Each then `store.save()`s, which is the non-atomic path, and none of them updates the cache, so a `usePersisted` reader of the same key would not see the write. Not fixed alongside the key rename because it is not behaviour-preserving: `writeConfig` is fire-and-forget on a 300 ms debounce, and `changeModelsFolder` calls `loadModels()` straight after, which re-reads the key through Rust.",
+      "class": "maintainability",
+      "routes_to": "refactoring.md",
+      "needs_human": false
+    },
+    {
+      "id": "two-user-settings-are-rust-only-and-unreachable",
+      "title": "`handoff.enabled` and `dictation_indicator_enabled` are settings no harness can set",
+      "found": "fixing models-folder-key-not-centralised, 2026-10-12",
+      "detail": "Both are real user settings with their own toggle, both are written and read only by Rust (`handoff/mod.rs:27`, `dictation_indicator.rs:9` and `:136-139`), and neither is in config-keys.ts. `known_config_keys` reads that file, so `config-set` refuses both keys and verify-vibe can neither drive nor restore them -- the same shape as models_folder, which has now been fixed. They are recorded as exemptions in `lib/config-keys.test.ts`, so the count cannot grow quietly. `handoff.pairing` and `analytics_install_id` are exempt there too and should stay exempt: one is device credentials, the other a generated id, and neither is a setting a person should be offered.",
+      "class": "verification",
+      "routes_to": "refactoring.md",
       "needs_human": false
     }
   ]
