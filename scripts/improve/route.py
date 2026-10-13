@@ -93,10 +93,11 @@ def backlog_ids_at(ref: str, open_only: bool = True) -> set[str] | None:
     `elsewhere` asks "is it still open over there": open ids, so a branch that closed an item in
     place is indistinguishable from one that deleted the entry. Both mean that night finished it.
 
-    `base` asks "did trunk ever know about this item", which is membership, not closure. With
-    open ids it silently answered no for anything trunk had closed, exempting exactly the items
-    that most need the rule -- a closure landing on main would hand back the symptom this whole
-    mechanism exists to stop.
+    `base` asks "had trunk heard of this item when that branch forked", which is membership, not
+    closure. With open ids it silently answered no for anything trunk had closed, exempting
+    exactly the items that most need the rule -- a closure landing on main would hand back the
+    symptom this whole mechanism exists to stop. It is read at `fork_point(ref)` and never at
+    trunk's tip; `closed_elsewhere` says why.
     """
     shown = subprocess.run(["git", "show", f"{ref}:scripts/improve/backlog.json"],
                            cwd=ROOT, capture_output=True, text=True)
@@ -109,13 +110,57 @@ def backlog_ids_at(ref: str, open_only: bool = True) -> set[str] | None:
         return None
 
 
-def closed_elsewhere(here: set[str], elsewhere: dict[str, set[str]], base: set[str]) -> dict[str, str]:
+def fork_point(ref: str) -> str | None:
+    """Where `ref` left trunk, or None when git cannot say.
+
+    `merge-base` is the whole of the 2026-10-09 fix. It answers what trunk held when that night
+    started, which is the only reading under which "absent from that branch" means anything.
+    """
+    found = subprocess.run(["git", "merge-base", "main", ref],
+                           cwd=ROOT, capture_output=True, text=True)
+    if found.returncode != 0:
+        return None
+    return found.stdout.strip() or None
+
+
+def branch_views() -> tuple[dict[str, set[str]], dict[str, set[str]]]:
+    """Per unlanded night branch: the ids it still lists, and the ids trunk held when it forked.
+
+    The two halves belong to one question and were cheap to compute apart, which is how they came
+    apart. They are produced here rather than inline in `main()` so the self-test can reach the
+    same pair production uses. A branch whose fork point or backlog cannot be read is dropped
+    entirely: contributing no skips offers an item twice at worst, while guessing at a base
+    retires it for good.
+    """
+    elsewhere: dict[str, set[str]] = {}
+    bases: dict[str, set[str]] = {}
+    for ref in night_branches():
+        point = fork_point(ref)
+        ids = backlog_ids_at(ref)
+        base = backlog_ids_at(point, open_only=False) if point else None
+        if ids is None or base is None:
+            continue
+        elsewhere[ref], bases[ref] = ids, base
+    return elsewhere, bases
+
+
+def closed_elsewhere(here: set[str], elsewhere: dict[str, set[str]],
+                     bases: dict[str, set[str]]) -> dict[str, str]:
     """Items this backlog still lists that an unlanded night branch has already closed.
 
-    `base` is the backlog as trunk has it, and it is what makes the question answerable. Absent
-    from a night branch means one of two things: that night closed it, or this branch added it
-    after that night diverged. Only the first is a closure. The first version left `base` out and
-    immediately skipped an item discovered three minutes earlier on this very branch.
+    A base is what makes the question answerable. Absent from a night branch means one of two
+    things: that night closed it, or it was added after that night diverged. Only the first is a
+    closure. The first version left the base out and immediately skipped an item discovered three
+    minutes earlier on this very branch.
+
+    The base is per branch, and that is the second half of the same lesson. One base read at
+    trunk's tip was correct only while nothing had landed -- an invariant held by the repository's
+    history and written down nowhere. The moment a night lands, trunk carries the items that night
+    added and every older branch is missing them for the innocent reason that it forked first.
+    Landing improve/1011 in a clone made the picker skip five items citing improve/1006, which had
+    closed one of them; one of the four it invented was the item to fix this. So each branch is
+    measured against `fork_point(ref)` -- what that branch could have known -- and never against
+    whatever trunk has grown into since.
 
     The backlog is this loop's memory and it lives on a branch. A night bases on main, so it
     cannot see what the night before finished: on 2026-10-07 the loop was handed
@@ -124,10 +169,12 @@ def closed_elsewhere(here: set[str], elsewhere: dict[str, set[str]], base: set[s
     them. Until the night branches land, the only honest source for "already done" is the backlog
     those branches carry.
     """
-    return {item: ref for ref, ids in elsewhere.items() for item in sorted((here & base) - ids)}
+    return {item: ref
+            for ref, ids in elsewhere.items()
+            for item in sorted((here & bases.get(ref, set())) - ids)}
 
-
-def skipped(items: list[dict], elsewhere: dict[str, set[str]], base: set[str]) -> dict[str, str]:
+def skipped(items: list[dict], elsewhere: dict[str, set[str]],
+            bases: dict[str, set[str]]) -> dict[str, str]:
     """Every id the picker must not offer, mapped to the reason it prints.
 
     This exists as a function because it did not, and that was the hole. The self-test exercised
@@ -144,7 +191,7 @@ def skipped(items: list[dict], elsewhere: dict[str, set[str]], base: set[str]) -
             c = item["closed"]
             out[item["id"]] = (f"closed {c.get('verdict')} at {c.get('commit')} "
                                f"on {c.get('branch')}")
-    for item_id, ref in closed_elsewhere(open_ids(items), elsewhere, base).items():
+    for item_id, ref in closed_elsewhere(open_ids(items), elsewhere, bases).items():
         out.setdefault(item_id, f"already closed on {ref}, which has not landed yet")
     return out
 
@@ -280,20 +327,34 @@ def main() -> int:
         print(f"  {'ok' if ok2 else 'MISMATCH'}  the real backlog routes cleanly" + ("" if ok2 else f": {good}"))
         cases = [
             ("an item closed on an unlanded night is skipped",
-             {"a", "b"}, {"improve/1006": {"a"}}, {"a", "b"}, {"b": "improve/1006"}),
+             {"a", "b"}, {"improve/1006": {"a"}}, {"improve/1006": {"a", "b"}},
+             {"b": "improve/1006"}),
             ("an item still open everywhere is offered",
-             {"a", "b"}, {"improve/1006": {"a", "b"}}, {"a", "b"}, {}),
+             {"a", "b"}, {"improve/1006": {"a", "b"}}, {"improve/1006": {"a", "b"}}, {}),
             ("no night branches means nothing is skipped",
-             {"a", "b"}, {}, {"a", "b"}, {}),
+             {"a", "b"}, {}, {}, {}),
             ("two nights, the newer one's closure counts too",
              {"a", "b", "c"}, {"improve/1006": {"a", "b"}, "improve/1007": {"a", "b", "c"}},
-             {"a", "b", "c"}, {"c": "improve/1006"}),
+             {"improve/1006": {"a", "b", "c"}, "improve/1007": {"a", "b", "c"}},
+             {"c": "improve/1006"}),
             # The case that caught the first version. `new` is not in trunk and not on the other
             # night, because this branch discovered it. That is not a closure.
             ("an item this branch just added is not treated as closed",
-             {"a", "new"}, {"improve/1006": {"a"}}, {"a"}, {}),
+             {"a", "new"}, {"improve/1006": {"a"}}, {"improve/1006": {"a"}}, {}),
             ("a closure and a discovery at once are told apart",
-             {"a", "b", "new"}, {"improve/1006": {"a"}}, {"a", "b"}, {"b": "improve/1006"}),
+             {"a", "b", "new"}, {"improve/1006": {"a"}}, {"improve/1006": {"a", "b"}},
+             {"b": "improve/1006"}),
+            # The 2026-10-09 finding, in the inputs a landing actually produces. Trunk holds `x`
+            # because the night that invented it landed; improve/1006 forked before that and has
+            # never heard of it, while improve/1012 forked after and closed `y`. One shared base
+            # cannot produce this answer whichever value it is given -- read at trunk's tip it
+            # blames improve/1006 for `x` too. A single-branch version of this case was written
+            # first and dropped: scored against three candidate mutations of the formula it
+            # killed nothing that the cases above do not already kill.
+            ("each branch is measured against the trunk it forked from",
+             {"a", "b", "x", "y"}, {"improve/1006": {"a"}, "improve/1012": {"a", "b", "x"}},
+             {"improve/1006": {"a", "b"}, "improve/1012": {"a", "b", "x", "y"}},
+             {"b": "improve/1006", "y": "improve/1012"}),
         ]
         # The new half: closure stated in the file, and the equivalence the design rests on --
         # a branch that closed an item in place must be indistinguishable, here, from one that
@@ -317,8 +378,9 @@ def main() -> int:
         same = open_ids(deleted) == open_ids(in_place) == {"a"}
         ok4 &= same
         print(f"  {'ok' if same else 'MISMATCH'}  deleting an entry and closing it in place read alike")
-        both = (closed_elsewhere({"a", "b"}, {"improve/1006": open_ids(deleted)}, {"a", "b"})
-                == closed_elsewhere({"a", "b"}, {"improve/1006": open_ids(in_place)}, {"a", "b"})
+        pair = {"improve/1006": {"a", "b"}}
+        both = (closed_elsewhere({"a", "b"}, {"improve/1006": open_ids(deleted)}, pair)
+                == closed_elsewhere({"a", "b"}, {"improve/1006": open_ids(in_place)}, pair)
                 == {"b": "improve/1006"})
         ok4 &= both
         print(f"  {'ok' if both else 'MISMATCH'}  either shape of closure skips the item")
@@ -326,34 +388,35 @@ def main() -> int:
         # `skipped` is the wiring, and the wiring is what had no test. Each case names an
         # id that must or must not be offered, which is the behaviour, not the mechanism.
         ACC = {"verdict": "ACCEPT", "commit": "c0ffee11", "branch": "improve/1008"}
+        BOTH = {"improve/1006": {"a", "b"}}
         wiring = [
             ("a locally closed item is skipped",
-             [{"id": "a", "closed": ACC}, {"id": "b"}], {}, {"a", "b"}, {"a"}),
+             [{"id": "a", "closed": ACC}, {"id": "b"}], {}, {}, {"a"}),
             ("every item closed means every item is skipped",
-             [{"id": "a", "closed": ACC}, {"id": "b", "closed": ACC}], {}, {"a", "b"}, {"a", "b"}),
+             [{"id": "a", "closed": ACC}, {"id": "b", "closed": ACC}], {}, {}, {"a", "b"}),
             ("a REJECT record does not close anything",
-             [{"id": "a", "closed": {"verdict": "REJECT", "commit": "c0ffee11"}}], {}, {"a"}, set()),
+             [{"id": "a", "closed": {"verdict": "REJECT", "commit": "c0ffee11"}}], {}, {}, set()),
             ("a BLOCKED record does not close anything",
-             [{"id": "a", "closed": {"verdict": "BLOCKED", "commit": "c0ffee11"}}], {}, {"a"}, set()),
+             [{"id": "a", "closed": {"verdict": "BLOCKED", "commit": "c0ffee11"}}], {}, {}, set()),
             ("a non-dict closed value is not a closure",
-             [{"id": "a", "closed": "done last tuesday"}], {}, {"a"}, set()),
+             [{"id": "a", "closed": "done last tuesday"}], {}, {}, set()),
             ("local and cross-branch closures are both skipped",
              [{"id": "a", "closed": ACC}, {"id": "b"}, {"id": "c"}],
-             {"improve/1006": {"c"}}, {"a", "b", "c"}, {"a", "b"}),
-            # base is membership. An item trunk has closed is still an item trunk knows about,
+             {"improve/1006": {"c"}}, {"improve/1006": {"a", "b", "c"}}, {"a", "b"}),
+            # A base is membership. An item trunk has closed is still an item trunk knows about,
             # so the cross-branch rule must still cover it.
             ("an item closed on trunk is still covered by the cross-branch rule",
-             [{"id": "a"}, {"id": "b"}], {"improve/1006": {"a"}}, {"a", "b"}, {"b"}),
-            # Characterization, and the reason main() reads trunk with open_only=False. Drop an
-            # id from base and the cross-branch rule stops covering it -- which is what passing
-            # trunk's *open* ids did for everything trunk had closed. Real main has no closed
-            # item yet, so nothing here would have failed; this pins the consequence instead.
+             [{"id": "a"}, {"id": "b"}], {"improve/1006": {"a"}}, BOTH, {"b"}),
+            # Characterization, and the reason the fork point is read with open_only=False. Drop
+            # an id from a base and the cross-branch rule stops covering it -- which is what
+            # passing trunk's *open* ids did for everything trunk had closed. Real main has no
+            # closed item yet, so nothing here would have failed; this pins the consequence.
             ("an id missing from base is exempt from the cross-branch rule",
-             [{"id": "a"}, {"id": "b"}], {"improve/1006": {"a"}}, {"a"}, set()),
+             [{"id": "a"}, {"id": "b"}], {"improve/1006": {"a"}}, {"improve/1006": {"a"}}, set()),
         ]
         ok5 = True
-        for name, items_, elsewhere_, base_, want in wiring:
-            got = set(skipped(items_, elsewhere_, base_))
+        for name, items_, elsewhere_, bases_, want in wiring:
+            got = set(skipped(items_, elsewhere_, bases_))
             good = got == want
             ok5 &= good
             print(f"  {'ok' if good else 'MISMATCH'}  {name}" + ("" if good else f": {got} != {want}"))
@@ -380,8 +443,8 @@ def main() -> int:
                   + ("" if good else f": got {got}"))
 
         ok3 = True
-        for name, here, elsewhere, base, want in cases:
-            got = closed_elsewhere(here, elsewhere, base)
+        for name, here, elsewhere, bases, want in cases:
+            got = closed_elsewhere(here, elsewhere, bases)
             good = got == want
             ok3 &= good
             print(f"  {'ok' if good else 'MISMATCH'}  {name}" + ("" if good else f": {got} != {want}"))
@@ -393,13 +456,28 @@ def main() -> int:
         # cross-branch half -- so it reported this repository's one closed item as covered by the
         # cross-branch rule and attributed it to the branch the command was typed on. It was
         # describing a path production does not take.
-        real = {ref: ids for ref in night_branches() if (ids := backlog_ids_at(ref)) is not None}
+        real, real_bases = branch_views()
         print(f"  unlanded night branches seen: {sorted(real) or 'none'}")
-        for item_id, why in skipped(load(), real,
-                                    backlog_ids_at("main", open_only=False) or set()).items():
+        # Every unlanded branch must contribute a readable fork point, because a branch that
+        # does not is silently dropped from the rule and its closures are offered again.
+        ok7 = sorted(real) == sorted(night_branches())
+        print(f"  {'ok' if ok7 else 'MISMATCH'}  every unlanded night branch has a readable fork point")
+        for ref in sorted(real):
+            print(f"    {ref} forked at {(fork_point(ref) or '?')[:8]}, "
+                  f"{len(real_bases[ref])} items in trunk's backlog there")
+        # Say so when this repository cannot tell the two readings apart, rather than letting a
+        # green line imply it checked. While every night forks at trunk's tip, a mutation that
+        # reads trunk's tip instead of the fork point produces identical output here; only the
+        # synthetic cases above separate them, and only a landing separates them for real.
+        tip = subprocess.run(["git", "rev-parse", "main"], cwd=ROOT,
+                             capture_output=True, text=True).stdout.strip()
+        if real and all(fork_point(ref) == tip for ref in real):
+            print("  n/a   every night still forks at trunk's tip, so nothing here distinguishes "
+                  "a fork-point base from a trunk-tip one")
+        for item_id, why in skipped(load(), real, real_bases).items():
             print(f"  would skip {item_id}: {why}")
 
-        every = ok and ok2 and ok3 and ok4 and ok5 and ok6
+        every = ok and ok2 and ok3 and ok4 and ok5 and ok6 and ok7
         print(f"self-test: {'PASS' if every else 'FAIL'}")
         return 0 if every else 1
 
@@ -418,9 +496,7 @@ def main() -> int:
               "every route resolves and none is banned")
         return 0
 
-    elsewhere = {ref: ids for ref in night_branches()
-                 if (ids := backlog_ids_at(ref)) is not None}
-    skip = skipped(items, elsewhere, backlog_ids_at("main", open_only=False) or set())
+    skip = skipped(items, *branch_views())
     for item_id, why in skip.items():
         print(f"skipping {item_id}: {why}")
     if skip:
