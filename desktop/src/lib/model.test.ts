@@ -30,4 +30,15 @@ describe('withoutUnsupportedOptions', () => {
 		expect(withoutUnsupportedOptions(options, null)).toEqual(options)
 		expect(withoutUnsupportedOptions(options, undefined)).toBe(options)
 	})
+
+	it('reports no seed for a model that cannot take one, which is what a record must store', () => {
+		// `use-transcribe-queue`'s `persist` saves `initPrompt` through this function rather than
+		// straight from settings. For Chinese the seed is the only lever over script, so a record
+		// naming a seed that was stripped before the run would explain the output wrongly -- worse
+		// than explaining nothing. Named for that consumer, because the general case above does
+		// not say which caller depends on `init_prompt` in particular being absent.
+		const seeded = { ...options, init_prompt: '以下是繁體中文的逐字稿。' }
+		expect(withoutUnsupportedOptions(seeded, { ...whisper, engine: 'parakeet', text_prompts: false }).init_prompt).toBeUndefined()
+		expect(withoutUnsupportedOptions(seeded, whisper).init_prompt).toBe('以下是繁體中文的逐字稿。')
+	})
 })

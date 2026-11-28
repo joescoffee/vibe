@@ -62,6 +62,9 @@ export interface TranscriptRecord {
 	 * It is user-editable and is dropped outright for a model without `text_prompts`, so the script
 	 * a transcript came out in was unexplainable after the fact -- which is how one file ends up
 	 * part Traditional and part Simplified with nothing recording why.
+	 *
+	 * This is the seed that reached the engine, not the one in settings. A model that cannot take
+	 * one stores nothing here rather than the value that was stripped on the way out.
 	 */
 	initPrompt?: string
 	/** ISO 8601 */

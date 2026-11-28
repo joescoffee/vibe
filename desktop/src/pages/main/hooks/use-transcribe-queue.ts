@@ -394,7 +394,11 @@ export function useTranscribeQueue(): TranscribeQueue {
 				language: current.modelOptions.lang,
 				modelPath: current.modelPath,
 				sourceUrl: job.sourceUrl,
-				initPrompt: current.modelOptions.init_prompt,
+				// The seed that actually reached the engine, not the one sitting in settings. The
+				// run below strips options the model cannot take, so for a model without
+				// `text_prompts` the configured seed never leaves the app -- recording it would
+				// make the record claim a choice that had no effect on the text it describes.
+				initPrompt: withoutUnsupportedOptions(current.modelOptions, current.modelMetadata?.capabilities).init_prompt,
 			}).then((saved) => {
 				if (!saved) {
 					// A transcription that finished and then vanished is the worst failure this app
