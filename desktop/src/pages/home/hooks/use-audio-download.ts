@@ -23,7 +23,7 @@ export interface DownloadBatch {
 	url: string
 }
 
-export function useAudioDownload(transcribe: (paths: string[]) => Promise<void>) {
+export function useAudioDownload(transcribe: (downloads: { path: string; url: string }[]) => Promise<void>) {
 	const preference = usePreferenceProvider()
 	const { setFiles } = useFilesContext()
 	const progressToast = useToastProvider()
@@ -167,7 +167,9 @@ export function useAudioDownload(transcribe: (paths: string[]) => Promise<void>)
 		setQueuedLinks([])
 		cancelYtDlpRef.current = false
 		setDownloadingAudio(true)
-		const downloaded: string[] = []
+		// Paired with the link, not just the path. yt-dlp returns a temp file and the URL was
+		// dropped right here, so a transcript of a talk had no way back to the talk.
+		const downloaded: { path: string; url: string }[] = []
 		const failed: { url: string; error: unknown }[] = []
 		try {
 			for (const [index, url] of urls.entries()) {
@@ -178,7 +180,7 @@ export function useAudioDownload(transcribe: (paths: string[]) => Promise<void>)
 					const outPath = await ytDlp.downloadAudio(url)
 					// A cancelled download resolves with a file that was never finished.
 					if (cancelYtDlpRef.current) break
-					downloaded.push(outPath)
+					downloaded.push({ path: outPath, url })
 				} catch (error) {
 					console.error(`download failed for ${url}`, error)
 					failed.push({ url, error })
@@ -193,7 +195,7 @@ export function useAudioDownload(transcribe: (paths: string[]) => Promise<void>)
 
 		if (downloaded.length) {
 			preference.setHomeTab('file')
-			setFiles(downloaded.map((path) => ({ name: 'audio.m4a', path })))
+			setFiles(downloaded.map(({ path }) => ({ name: 'audio.m4a', path })))
 			try {
 				await transcribe(downloaded)
 			} catch (error) {

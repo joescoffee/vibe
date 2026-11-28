@@ -132,12 +132,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 	)
 
 	/** Downloaded files remain explicitly URL-sourced after they land on disk. */
-	const transcribeDownloads = useCallback(
-		async (paths: string[]) => {
-			await enqueuePaths(paths, 'url')
-		},
-		[enqueuePaths],
-	)
+	const transcribeDownloads = useCallback(async (downloads: { path: string; url: string }[]) => {
+		// Not through `enqueuePaths`: that exists to expand dropped folders, and a download is
+		// always a single media file. Going direct is also what keeps each link attached to the
+		// path it produced, which a flattened `string[]` cannot express.
+		const files = await Promise.all(
+			downloads.map(async ({ path, url }) => ({ ...(await pathToNamedPath(path)), source: 'url' as const, sourceUrl: url })),
+		)
+		if (files.length) enqueueRef.current(files)
+	}, [])
 
 	const manualRecording = useRecording(() => setPanel('record'))
 	const recording = useMemo(

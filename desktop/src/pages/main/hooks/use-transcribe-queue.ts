@@ -40,6 +40,8 @@ export type JobStatus = 'queued' | 'running' | 'done' | 'error' | 'cancelled'
 export interface EnqueueItem extends NamedPath {
 	/** Title of the project this input came from; used verbatim, without a source prefix. */
 	projectName?: string
+	/** The link a URL download came from, carried through so the record can keep it. */
+	sourceUrl?: string
 }
 
 export interface Job {
@@ -48,6 +50,8 @@ export interface Job {
 	path: string
 	/** Origin of this newly created project. */
 	source?: ProjectSource
+	/** The link this job was downloaded from, when `source` is `url`. */
+	sourceUrl?: string
 	status: JobStatus
 	/** 0..100, only meaningful while running */
 	progress: number
@@ -346,7 +350,9 @@ export function useTranscribeQueue(): TranscribeQueue {
 					// `createdAt` is export time rather than the record's, because auto-export and
 					// `persist` run independently; they are seconds apart.
 					provenance: {
-						source: job.path,
+						// The link when there was one: a local temp path tells a reader nothing, and for a
+						// URL job it is a staging file that will not exist tomorrow.
+						source: job.sourceUrl ?? job.path,
 						createdAt: new Date().toISOString(),
 						language: current.modelOptions.lang,
 						model: current.modelPath ?? undefined,
@@ -387,6 +393,7 @@ export function useTranscribeQueue(): TranscribeQueue {
 				segments,
 				language: current.modelOptions.lang,
 				modelPath: current.modelPath,
+				sourceUrl: job.sourceUrl,
 			}).then((saved) => {
 				if (!saved) {
 					// A transcription that finished and then vanished is the worst failure this app
@@ -666,6 +673,7 @@ export function useTranscribeQueue(): TranscribeQueue {
 				name: file.projectName ?? autoProjectName(file.name, file.source ?? 'file'),
 				path: file.path,
 				source: file.source ?? 'file',
+				...(file.sourceUrl ? { sourceUrl: file.sourceUrl } : {}),
 				status: 'queued',
 				progress: 0,
 				segments: [],

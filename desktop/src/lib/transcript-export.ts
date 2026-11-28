@@ -48,10 +48,23 @@ function fileName(value: string) {
  * hollow one. A header that is always present but sometimes blank reads as "this transcript has no
  * source", which is a different claim from "nobody recorded one".
  */
+/**
+ * A local path keeps only its file name; a URL is kept whole.
+ *
+ * `fileName` on `https://example.com/watch?v=abc` returns `watch?v=abc` and throws the host away,
+ * which is the one part of a link worth recording. The privacy reason for shortening a path -- an
+ * export gets shared and a home directory should not travel with it -- does not apply to a public
+ * address the user pasted in themselves.
+ */
+function sourceLabel(value: string) {
+	const trimmed = value.trim()
+	return /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : fileName(trimmed)
+}
+
 export function provenanceEntries(provenance: TranscriptProvenance | undefined): [string, string][] {
 	if (!provenance) return []
 	const pairs: [string, string | undefined][] = [
-		['source', provenance.source && fileName(provenance.source)],
+		['source', provenance.source && sourceLabel(provenance.source)],
 		['transcribed', provenance.createdAt?.trim()],
 		['language', provenance.language?.trim()],
 		['model', provenance.model && fileName(provenance.model)],
