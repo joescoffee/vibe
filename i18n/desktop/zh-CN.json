@@ -700,5 +700,7 @@
 	"phonePairedOn": "配对于 {date}",
 	"phoneRevokeDevice": "撤销",
 	"phoneRevokeDeviceNamed": "撤销 {name}",
-	"whatsNew": "更新内容"
+	"whatsNew": "更新内容",
+	"tidyText": "整理文字",
+	"tidyTextInfo": "移除 [笑声] 这类标记、单独出现的语气词,以及重复的句子。已保存的转录文本不会改变。"
 }

@@ -28,6 +28,8 @@ export interface TranscriptExportDialogProps {
 	onShowTimestampsChange: (show: boolean) => void
 	showSpeakers: boolean
 	onShowSpeakersChange: (show: boolean) => void
+	tidy: boolean
+	onTidyChange: (tidy: boolean) => void
 	preview: string
 	renderedPreview?: string
 	direction: 'rtl' | 'ltr'
@@ -105,10 +107,13 @@ function VirtualPreviewRows({
 }
 
 /** Label on the left, its control on the right — one row of the options card. */
-function OptionRow({ label, children }: { label: string; children: ReactNode }) {
+function OptionRow({ label, description, children }: { label: string; description?: string; children: ReactNode }) {
 	return (
 		<div className="flex min-h-[52px] items-center justify-between gap-4 px-4 py-2.5">
-			<span className="text-sm text-foreground">{label}</span>
+			<span className="flex flex-col gap-0.5">
+				<span className="text-sm text-foreground">{label}</span>
+				{description && <span className="text-xs text-muted-foreground">{description}</span>}
+			</span>
 			{children}
 		</div>
 	)
@@ -231,6 +236,8 @@ export default function TranscriptExportDialog({
 	onShowTimestampsChange,
 	showSpeakers,
 	onShowSpeakersChange,
+	tidy,
+	onTidyChange,
 	preview,
 	renderedPreview,
 	direction,
@@ -342,6 +349,10 @@ export default function TranscriptExportDialog({
 
 								<OptionRow label={m.showSpeakers()}>
 									<Switch aria-label={m.showSpeakers()} checked={showSpeakers} onCheckedChange={onShowSpeakersChange} />
+								</OptionRow>
+
+								<OptionRow label={m.tidyText()} description={m.tidyTextInfo()}>
+									<Switch aria-label={m.tidyText()} checked={tidy} onCheckedChange={onTidyChange} />
 								</OptionRow>
 							</div>
 						</section>

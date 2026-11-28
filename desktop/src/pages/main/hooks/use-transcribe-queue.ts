@@ -364,6 +364,7 @@ export function useTranscribeQueue(): TranscribeQueue {
 					theme: current.exportOptions.theme,
 					showTimestamps: current.exportOptions.showTimestamps,
 					showSpeakers: current.exportOptions.showSpeakers,
+					tidy: current.exportOptions.tidy,
 					speakerLabel: m.speakerPrefix(),
 					labels: { transcript: m.exportTranscript(), summary: m.exportSummary() },
 				},

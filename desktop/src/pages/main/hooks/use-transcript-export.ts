@@ -31,6 +31,8 @@ interface UseTranscriptExportOptions {
 	/** Source, language and model. No `createdAt`: an interactive export can happen days after the
 	 * transcription, and stamping export time as the transcription date would be a false fact. */
 	provenance?: TranscriptProvenance
+	/** Deterministic cleaning of the prose formats, as the dialog has it set. */
+	tidy?: boolean
 }
 
 export function useTranscriptExport({
@@ -45,6 +47,7 @@ export function useTranscriptExport({
 	showSpeakers,
 	speakerNames,
 	provenance,
+	tidy,
 }: UseTranscriptExportOptions) {
 	const preference = usePreferenceProvider()
 	const speakerLabel = m.speakerPrefix()
@@ -59,6 +62,7 @@ export function useTranscriptExport({
 			direction: direction ?? preference.textAreaDirection,
 			theme: preference.exportOptions.theme,
 			provenance,
+			tidy,
 		}),
 		[
 			content,
@@ -71,6 +75,7 @@ export function useTranscriptExport({
 			showTimestamps,
 			speakerLabel,
 			speakerNames,
+			tidy,
 		],
 	)
 	const preview = useMemo(
@@ -145,6 +150,7 @@ export function useTranscriptExport({
 				showSpeakers,
 				speakerNames,
 				summary,
+				tidy: serializerOptions.tidy,
 				transcriptLabel: m.exportTranscript(),
 				summaryLabel: m.exportSummary(),
 			})

@@ -514,6 +514,8 @@
 	"textSizeLarge": "Large",
 	"showTimestamps": "Show timestamps",
 	"showSpeakers": "Show speakers",
+	"tidyText": "Tidy the text",
+	"tidyTextInfo": "Drop [laughter] markers, standalone fillers and repeated lines. The saved transcript is unchanged.",
 	"playFromHere": "Play from here",
 	"jumpToPlaying": "Jump to playing",
 	"inProgress": "In progress",

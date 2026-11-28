@@ -20,6 +20,46 @@ function serialize(format: Parameters<typeof serializeTranscriptExport>[0], over
 	return serializeTranscriptExport(format, segments, summary, { ...options, ...overrides })
 }
 
+describe('tidy reaches the prose formats and leaves the machine formats alone', () => {
+	const noisy: Segment[] = [
+		{ start: 0, stop: 100, speaker: 0, text: '嗯,我們看到護城河 [laughter]' },
+		{ start: 500, stop: 600, speaker: 0, text: '[applause]' },
+	]
+	const render = (format: Parameters<typeof serializeTranscriptExport>[0], tidy: boolean) =>
+		serializeTranscriptExport(format, noisy, '', { ...options, content: 'transcript', showTimestamps: false, showSpeakers: false, tidy })
+
+	it('off by default, so an export is unchanged until the user asks', () => {
+		expect(render('normal', false)).toContain('嗯,我們看到護城河 [laughter]')
+		expect(render('normal', false)).toContain('[applause]')
+	})
+
+	it('cleans the text when asked', () => {
+		expect(render('normal', true)).toContain('我們看到護城河')
+		expect(render('normal', true)).not.toContain('[laughter]')
+		expect(render('normal', true)).not.toContain('嗯,')
+	})
+
+	it('drops a paragraph that was only a marker, rather than rendering it empty', () => {
+		// The second segment is `[applause]` and nothing else. Left in, it becomes a blank
+		// paragraph under a timestamp header, which reads as a transcription failure.
+		expect(render('normal', true)).not.toContain('[applause]')
+		expect(render('normal', true).split('\n\n')).toHaveLength(1)
+	})
+
+	it('markdown and html clean too', () => {
+		expect(render('md', true)).not.toContain('[laughter]')
+		expect(render('html', true)).not.toContain('[laughter]')
+	})
+
+	it('srt, vtt, json and csv are untouched by it', () => {
+		// They exist to carry what the engine produced, cue for cue. Cleaning them would break the
+		// one guarantee a subtitle file has.
+		for (const format of ['srt', 'vtt', 'json', 'csv'] as const) {
+			expect(render(format, true)).toContain('[applause]')
+		}
+	})
+})
+
 describe('mergeSpeakerTurns', () => {
 	// Timings are centiseconds. 100 = one second.
 	const turn = (start: number, stop: number, speaker: number | undefined, text: string) => ({ start, stop, speaker, text })

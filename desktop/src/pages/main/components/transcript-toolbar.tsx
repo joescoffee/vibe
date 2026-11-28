@@ -238,6 +238,7 @@ export default function TranscriptToolbar({
 		content: exportOptions.content,
 		showTimestamps: exportOptions.showTimestamps,
 		showSpeakers: exportOptions.showSpeakers,
+		tidy: exportOptions.tidy,
 		speakerNames: job?.speakerNames,
 		provenance: job ? { source: job.path, language: preference.modelOptions.lang, model: preference.modelPath ?? undefined } : undefined,
 	})
@@ -398,6 +399,8 @@ export default function TranscriptToolbar({
 				onShowTimestampsChange={(showTimestamps) => updateExport({ showTimestamps })}
 				showSpeakers={exportOptions.showSpeakers}
 				onShowSpeakersChange={(showSpeakers) => updateExport({ showSpeakers })}
+				tidy={exportOptions.tidy}
+				onTidyChange={(tidy) => updateExport({ tidy })}
 				preview={exporter.preview}
 				renderedPreview={exporter.renderedPreview}
 				direction={exportDirection}

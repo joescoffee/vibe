@@ -78,5 +78,7 @@
 	"languagekorean": "韓文",
 	"light": "淺色",
 	"save": "儲存",
-	"settings": "設定"
+	"settings": "設定",
+	"tidyText": "整理文字",
+	"tidyTextInfo": "移除 [笑聲] 這類標記、單獨出現的語助詞,以及重複的句子。存檔的逐字稿不會改變。"
 }

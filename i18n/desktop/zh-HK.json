@@ -700,5 +700,7 @@
 	"phonePairedOn": "配對於 {date}",
 	"phoneRevokeDevice": "撤銷",
 	"phoneRevokeDeviceNamed": "撤銷 {name}",
-	"whatsNew": "更新內容"
+	"whatsNew": "更新內容",
+	"tidyText": "整理文字",
+	"tidyTextInfo": "移除 [笑聲] 這類標記、單獨出現的語助詞,以及重複的句子。已儲存的逐字稿不會改變。"
 }

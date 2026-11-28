@@ -65,6 +65,7 @@ export interface ExportRendering {
 	theme: 'light' | 'dark'
 	showTimestamps: boolean
 	showSpeakers: boolean
+	tidy: boolean
 	speakerLabel: string
 	labels: { transcript: string; summary: string }
 }
@@ -106,6 +107,7 @@ export async function renderExport(format: TextFormat, input: ExportInput, rende
 		direction: rendering.direction,
 		theme: rendering.theme,
 		provenance: input.provenance,
+		tidy: rendering.tidy,
 	}
 	if (format === 'pdf') {
 		return transcriptToPdf(input.segments, input.summary ?? '', options, rendering.labels)
@@ -119,6 +121,7 @@ export async function renderExport(format: TextFormat, input: ExportInput, rende
 			summary: input.summary,
 			transcriptLabel: rendering.labels.transcript,
 			summaryLabel: rendering.labels.summary,
+			tidy: rendering.tidy,
 		})
 		return new Uint8Array(await document.arrayBuffer())
 	}

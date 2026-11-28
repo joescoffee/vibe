@@ -1,5 +1,6 @@
 import type { TextFormat } from '~/components/format-select'
 import { formatTimestamp, speakerName, type Segment, type SpeakerNames } from '~/lib/transcript'
+import { tidyTranscript } from '~/lib/transcript-tidy'
 
 export type TranscriptExportContent = 'transcript' | 'summary' | 'both'
 
@@ -34,6 +35,8 @@ export interface TranscriptExportOptions {
 	theme?: 'dark' | 'light'
 	/** Omitted when the caller has nothing; the block is then left out rather than emitted empty. */
 	provenance?: TranscriptProvenance
+	/** Run the deterministic cleaning over the prose formats. Off by default: see `proseSegments`. */
+	tidy?: boolean
 }
 
 /** The last path component, for either separator. An export gets shared; a home directory should not travel with it. */
@@ -133,6 +136,22 @@ export function mergeSpeakerTurns(segments: Segment[], limits: SpeakerTurnLimits
 	return merged
 }
 
+/**
+ * The paragraphs a prose export renders: grouped by speaker turn, and cleaned when asked.
+ *
+ * `tidy` defaults to off, and that default is deliberate rather than cautious. Cleaning changes
+ * what the exported text says, and the saved record stays as whisper produced it either way -- so
+ * turning it on has to be the user's choice, made where they can see the preview change.
+ *
+ * A paragraph that cleans down to nothing -- a turn that was only `[laughter]` -- is dropped
+ * rather than rendered as an empty block with a timestamp header above it.
+ */
+export function proseSegments(segments: Segment[], tidy = false): Segment[] {
+	const merged = mergeSpeakerTurns(segments)
+	if (!tidy) return merged
+	return merged.map((segment) => ({ ...segment, text: tidyTranscript(segment.text) })).filter((segment) => segment.text)
+}
+
 export function includesTranscript(content: TranscriptExportContent) {
 	return content !== 'summary'
 }
@@ -168,7 +187,7 @@ function sectioned(transcript: string, summary: string, options: TranscriptExpor
 }
 
 function serializeText(segments: Segment[], summary: string, options: TranscriptExportOptions) {
-	const transcript = mergeSpeakerTurns(segments)
+	const transcript = proseSegments(segments, options.tidy)
 		.map((segment) => {
 			const metadata = segmentMetadata(segment, options)
 			return `${metadata ? `${metadata}\n` : ''}${segment.text.trim()}`
@@ -178,7 +197,7 @@ function serializeText(segments: Segment[], summary: string, options: Transcript
 }
 
 function serializeMarkdown(segments: Segment[], summary: string, options: TranscriptExportOptions) {
-	const transcript = mergeSpeakerTurns(segments)
+	const transcript = proseSegments(segments, options.tidy)
 		.map((segment) => {
 			const metadata = segmentMetadata(segment, options)
 			return `${metadata ? `**${metadata}**\n\n` : ''}${segment.text.trim()}`
@@ -224,7 +243,7 @@ function serializeHtml(segments: Segment[], summary: string, options: Transcript
 	const palette = dark
 		? { background: '#181818', foreground: '#ececec', muted: '#a3a3a3', primary: '#60a5fa', border: '#303030' }
 		: { background: '#ffffff', foreground: '#1a1c1f', muted: '#6e6e6e', primary: '#2563eb', border: '#e6e6e6' }
-	const transcript = mergeSpeakerTurns(segments)
+	const transcript = proseSegments(segments, options.tidy)
 		.map((segment) => {
 			const metadata = segmentMetadata(segment, options)
 			return `<article class="segment">${metadata ? `<div class="metadata">${escapeHtml(metadata)}</div>` : ''}<p>${htmlText(segment.text.trim())}</p></article>`

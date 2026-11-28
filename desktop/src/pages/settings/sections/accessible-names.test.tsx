@@ -145,7 +145,8 @@ const sections: SectionCase[] = [
 	{ name: 'whisper-options', switches: 2, render: () => show(<WhisperOptionsSection vm={vm} />) },
 	{ name: 'tuning', switches: 2, render: () => show(<TuningSection vm={vm} onOpenWhisper={noop} onOpenAudio={noop} />) },
 	{ name: 'audio-processing', switches: 1, render: () => show(<AudioProcessingSection vm={vm} />) },
-	{ name: 'auto-export', switches: 4, render: () => show(<AutoExportSection vm={vm} />) },
+	// Five: the four it always had plus the tidy-text row, which the export dialog shows too.
+	{ name: 'auto-export', switches: 5, render: () => show(<AutoExportSection vm={vm} />) },
 	{ name: 'transcription', switches: 3, render: () => show(<TranscriptionSection vm={vm} onOpenAutoExport={noop} />) },
 	{ name: 'general', switches: 3, render: () => show(<GeneralSection vm={vm} />) },
 	// Two, not one. `devToolsEnabled` is `import.meta.env.DEV`, which vitest leaves on, so the
