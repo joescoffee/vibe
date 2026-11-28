@@ -54,6 +54,16 @@ export interface TranscriptRecord {
 	 * returned a path -- which left a transcript of a talk with no way back to the talk.
 	 */
 	sourceUrl?: string
+	/**
+	 * The decoder seed the transcription ran with, when there was one.
+	 *
+	 * For Chinese this is the only lever over script: whisper has a single `zh` language and an
+	 * empty seed drifts to Simplified, so `DEFAULT_MODEL_OPTIONS` ships a Traditional sentence.
+	 * It is user-editable and is dropped outright for a model without `text_prompts`, so the script
+	 * a transcript came out in was unexplainable after the fact -- which is how one file ends up
+	 * part Traditional and part Simplified with nothing recording why.
+	 */
+	initPrompt?: string
 	/** ISO 8601 */
 	createdAt: string
 	language?: string
@@ -107,6 +117,8 @@ export interface SaveTranscriptInput {
 	createdAt?: Date
 	/** The link this media was downloaded from, for a URL job. */
 	sourceUrl?: string
+	/** The decoder seed in force, so the output script is explainable afterwards. */
+	initPrompt?: string
 }
 
 export interface SaveTranscriptResult {
@@ -309,6 +321,7 @@ export async function saveTranscript(input: SaveTranscriptInput): Promise<SaveTr
 			modelPath: input.modelPath ?? null,
 			// Conditional, so a file-sourced record has no empty `sourceUrl` key to read as "no origin".
 			...(input.sourceUrl ? { sourceUrl: input.sourceUrl } : {}),
+			...(input.initPrompt?.trim() ? { initPrompt: input.initPrompt } : {}),
 			segments: input.segments,
 		}
 
@@ -391,6 +404,7 @@ export async function readTranscript(path: string): Promise<TranscriptRecord | n
 			// faithfully it was written. That is how the first attempt at `sourceUrl` reached the disk
 			// and stayed invisible to every consumer, including the installed agent skill.
 			sourceUrl: typeof parsed.sourceUrl === 'string' && parsed.sourceUrl ? parsed.sourceUrl : undefined,
+			initPrompt: typeof parsed.initPrompt === 'string' && parsed.initPrompt ? parsed.initPrompt : undefined,
 			createdAt: typeof parsed.createdAt === 'string' ? parsed.createdAt : new Date(0).toISOString(),
 			language: typeof parsed.language === 'string' ? parsed.language : undefined,
 			modelPath: typeof parsed.modelPath === 'string' ? parsed.modelPath : null,

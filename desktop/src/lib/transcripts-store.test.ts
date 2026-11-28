@@ -139,6 +139,37 @@ describe('project media ownership', () => {
 		expect(plain?.sourceUrl).toBeUndefined()
 	})
 
+	it('records the decoder seed, so the output script is explainable afterwards', async () => {
+		// For Chinese the seed is the only lever over script: whisper has one `zh` language and an
+		// empty seed drifts to Simplified. It is user-editable and silently dropped for a model
+		// without `text_prompts`, so without recording it there is no way to explain why one file
+		// came out part Traditional and part Simplified.
+		disk.files.set('/user/talk.mp4', new Uint8Array([7]))
+		const saved = await saveTranscript({
+			name: 'File-talk',
+			sourcePath: '/user/talk.mp4',
+			projectsPath: '/media/projects',
+			createdAt,
+			segments: [],
+			initPrompt: '以下是繁體中文的逐字稿。',
+		})
+		// Read back, not just written: `readTranscript` is an allowlist and a field missing from it
+		// is dropped however faithfully it was written.
+		expect((await readTranscript(saved!.recordPath))?.initPrompt).toBe('以下是繁體中文的逐字稿。')
+
+		disk.files.set('/user/plain.mp4', new Uint8Array([8]))
+		const blank = await saveTranscript({
+			name: 'File-plain',
+			sourcePath: '/user/plain.mp4',
+			projectsPath: '/media/projects',
+			createdAt,
+			segments: [],
+			initPrompt: '   ',
+		})
+		// Whitespace is not a seed. Storing it would claim a choice nobody made.
+		expect((await readTranscript(blank!.recordPath))?.initPrompt).toBeUndefined()
+	})
+
 	it('moves Vibe-created media into the selected projects folder', async () => {
 		disk.files.set('/temp/capture.wav', new Uint8Array([1, 2, 3]))
 
