@@ -3,6 +3,25 @@ import { formatTimestamp, speakerName, type Segment, type SpeakerNames } from '~
 
 export type TranscriptExportContent = 'transcript' | 'summary' | 'both'
 
+/**
+ * Where a transcript came from, for an export that will be read outside Vibe.
+ *
+ * Every one of these already lives in the saved record, and until now no export format carried any
+ * of them: the only "source" an export had was the display title. A transcript sitting in a
+ * knowledge base with no date, language or origin cannot be filtered, attributed or re-fetched,
+ * which is the first thing anything downstream needs of it.
+ */
+export interface TranscriptProvenance {
+	/** The media the text came from. Rendered as a file name, never the path it sat in. */
+	source?: string
+	/** ISO 8601, as the record stores it. */
+	createdAt?: string
+	/** Whisper's language value, as the record stores it. */
+	language?: string
+	/** The model that produced the text. Rendered as a file name, for the same reason as `source`. */
+	model?: string
+}
+
 export interface TranscriptExportOptions {
 	content: TranscriptExportContent
 	showTimestamps: boolean
@@ -13,6 +32,46 @@ export interface TranscriptExportOptions {
 	title: string
 	direction: 'rtl' | 'ltr'
 	theme?: 'dark' | 'light'
+	/** Omitted when the caller has nothing; the block is then left out rather than emitted empty. */
+	provenance?: TranscriptProvenance
+}
+
+/** The last path component, for either separator. An export gets shared; a home directory should not travel with it. */
+function fileName(value: string) {
+	return value.split(/[/\\]/).pop()?.trim() || ''
+}
+
+/**
+ * The provenance facts actually present, in a fixed order, as `[key, value]` pairs.
+ *
+ * Empty when nothing is known, so the caller leaves the block out entirely instead of emitting a
+ * hollow one. A header that is always present but sometimes blank reads as "this transcript has no
+ * source", which is a different claim from "nobody recorded one".
+ */
+export function provenanceEntries(provenance: TranscriptProvenance | undefined): [string, string][] {
+	if (!provenance) return []
+	const pairs: [string, string | undefined][] = [
+		['source', provenance.source && fileName(provenance.source)],
+		['transcribed', provenance.createdAt?.trim()],
+		['language', provenance.language?.trim()],
+		['model', provenance.model && fileName(provenance.model)],
+	]
+	return pairs.filter((pair): pair is [string, string] => Boolean(pair[1]))
+}
+
+/**
+ * YAML front matter for the markdown export, or `''` when there is nothing to say.
+ *
+ * Values go through `JSON.stringify`. YAML's plain scalars choke on a leading `&` or `*` and on
+ * `: ` anywhere, and both the title and a file name are user text; JSON string syntax is valid
+ * YAML, so quoting everything is correct and is one rule instead of several.
+ */
+function frontMatter(options: TranscriptExportOptions) {
+	const entries = provenanceEntries(options.provenance)
+	if (!entries.length) return ''
+	const title = options.title.trim()
+	const lines: [string, string][] = title ? [['title', title], ...entries] : entries
+	return ['---', ...lines.map(([key, value]) => `${key}: ${JSON.stringify(value)}`), '---'].join('\n')
 }
 
 export function includesTranscript(content: TranscriptExportContent) {
@@ -67,7 +126,9 @@ function serializeMarkdown(segments: Segment[], summary: string, options: Transc
 		})
 		.join('\n\n')
 	const content = sectioned(transcript, summary, options, (heading) => `## ${heading}`)
-	return options.title.trim() ? `# ${options.title.trim()}\n\n${content}` : content
+	const body = options.title.trim() ? `# ${options.title.trim()}\n\n${content}` : content
+	const head = frontMatter(options)
+	return head ? `${head}\n\n${body}` : body
 }
 
 function subtitleText(segment: Segment, options: TranscriptExportOptions) {
@@ -140,10 +201,12 @@ function serializeHtml(segments: Segment[], summary: string, options: Transcript
 }
 
 function serializeJson(segments: Segment[], summary: string, options: TranscriptExportOptions) {
-	const output: { title?: string; direction: 'rtl' | 'ltr'; transcript?: object[]; summary?: string } = {
+	const output: { title?: string; source?: Record<string, string>; direction: 'rtl' | 'ltr'; transcript?: object[]; summary?: string } = {
 		direction: options.direction,
 	}
 	if (options.title.trim()) output.title = options.title.trim()
+	const provenance = provenanceEntries(options.provenance)
+	if (provenance.length) output.source = Object.fromEntries(provenance)
 	if (includesTranscript(options.content)) {
 		output.transcript = segments.map((segment) => {
 			const row: { start?: number; stop?: number; speaker?: number; speakerName?: string; text: string } = { text: segment.text.trim() }

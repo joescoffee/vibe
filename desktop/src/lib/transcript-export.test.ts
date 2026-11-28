@@ -20,6 +20,69 @@ function serialize(format: Parameters<typeof serializeTranscriptExport>[0], over
 	return serializeTranscriptExport(format, segments, summary, { ...options, ...overrides })
 }
 
+describe('provenance', () => {
+	const provenance = {
+		source: '/Users/someone/Documents/Vibe/talk-20261128-041842/audio.m4a',
+		createdAt: '2026-11-28T04:18:42.000Z',
+		language: 'zh',
+		model: '/Users/someone/Library/Application Support/github.com.thewh1teagle.vibe/ggml-large-v3.bin',
+	}
+
+	it('markdown opens with YAML front matter naming where the text came from', () => {
+		// The one thing every knowledge base reads and every Vibe export used to omit. Without it
+		// a transcript in a corpus cannot be filtered by date, language or source at all.
+		const head = serialize('md', { provenance }).split('\n\n')[0]
+		expect(head).toBe(
+			['---', 'title: "Interview & notes"', 'source: "audio.m4a"', 'transcribed: "2026-11-28T04:18:42.000Z"', 'language: "zh"', 'model: "ggml-large-v3.bin"', '---'].join(
+				'\n',
+			),
+		)
+	})
+
+	it('names the file, never the path it sat in', () => {
+		// An export gets shared. The record holds absolute paths under the user's home; the file
+		// name carries the whole provenance value without carrying their directory layout.
+		const out = serialize('md', { provenance })
+		expect(out).not.toContain('/Users/someone')
+		expect(out).not.toContain('Library/Application Support')
+	})
+
+	it('omits the block entirely when nothing is known', () => {
+		// Not an empty `---\n---`. A header that is always there but sometimes hollow reads as
+		// "this transcript has no source" rather than "nobody recorded one".
+		expect(serialize('md')).not.toContain('---')
+	})
+
+	it('writes only the facts it actually has', () => {
+		const out = serialize('md', { provenance: { language: 'zh' } })
+		expect(out).toContain('language: "zh"')
+		expect(out).not.toContain('source:')
+		expect(out).not.toContain('transcribed:')
+		expect(out).not.toContain('model:')
+	})
+
+	it('quotes values so a colon or a quote cannot break the block', () => {
+		const out = serialize('md', { provenance: { source: 'a "quoted": name.wav' } })
+		expect(out).toContain('source: "a \\"quoted\\": name.wav"')
+	})
+
+	it('json carries the same facts in a source object', () => {
+		const parsed = JSON.parse(serialize('json', { provenance }))
+		expect(parsed.source).toEqual({
+			source: 'audio.m4a',
+			transcribed: '2026-11-28T04:18:42.000Z',
+			language: 'zh',
+			model: 'ggml-large-v3.bin',
+		})
+	})
+
+	it('leaves the subtitle formats alone', () => {
+		// srt and vtt have strict grammars and a front matter block would break every parser.
+		expect(serialize('srt', { provenance })).not.toContain('source:')
+		expect(serialize('vtt', { provenance })).not.toContain('source:')
+	})
+})
+
 describe('serializeTranscriptExport', () => {
 	it('serializes plain text with independently controlled metadata', () => {
 		expect(serialize('normal')).toBe(
