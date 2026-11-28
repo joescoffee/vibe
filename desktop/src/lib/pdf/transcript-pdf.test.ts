@@ -94,6 +94,33 @@ function readsInOrder(rawText: string, rawSentence: string) {
 	return true
 }
 
+describe('speaker turns reach the pdf', () => {
+	// Counting the timestamp headers in the extracted text is the only assertion here that cannot
+	// pass without the grouping actually reaching the document. A `toContain` on the sentence
+	// would pass either way: both halves are on the page whether or not they share a paragraph.
+	const ONE_TURN: Segment[] = [
+		{ start: 0, stop: 100, text: 'We looked at the moat', speaker: 0 },
+		{ start: 100, stop: 220, text: 'and it was wider than we thought.', speaker: 0 },
+	]
+	const TWO_SPEAKERS: Segment[] = [
+		{ start: 0, stop: 100, text: 'Why Coca-Cola?', speaker: 0 },
+		{ start: 100, stop: 220, text: 'Pricing power.', speaker: 1 },
+	]
+
+	it('renders one turn as one block with one timestamp', async () => {
+		const text = await extractText(await renderPdf(ONE_TURN, 'ltr'))
+		expect(text.match(/-->/g)).toHaveLength(1)
+		expect(readsInOrder(text, 'We looked at the moat and it was wider than we thought.')).toBe(true)
+	})
+
+	it('still keeps two speakers apart', async () => {
+		// The guard against over-merging. Without it the previous test is satisfied by a function
+		// that collapses the whole transcript into one paragraph.
+		const text = await extractText(await renderPdf(TWO_SPEAKERS, 'ltr'))
+		expect(text.match(/-->/g)).toHaveLength(2)
+	})
+})
+
 describe('transcript pdf', () => {
 	it('lays right-to-left text down in visual order', async () => {
 		const text = await extractText(await renderPdf(HEBREW, 'rtl'))
