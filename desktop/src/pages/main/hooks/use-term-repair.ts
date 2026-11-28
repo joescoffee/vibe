@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { m } from '~/paraglide/messages.js'
-import { chunkLines, createClient, fillPrompt, type AiClient } from '~/lib/ai'
+import { chunkLines, connectionFor, createClient, fillPrompt, type AiClient } from '~/lib/ai'
 import { applyRepairs, numberedLines, repairTally, type RepairVerdict } from '~/lib/transcript-repair'
 import type { Segment } from '~/lib/transcript'
 import { usePreferenceProvider } from '~/providers/preference'
@@ -50,8 +50,11 @@ export function useTermRepair(queue: TranscribeQueue): TermRepair {
 	const [reports, setReports] = useState<Record<string, RepairReport>>({})
 	const inFlight = useRef<Set<string>>(new Set())
 
-	const { connection, tasks } = preference.ai
-	const task = tasks.repair
+	const task = preference.ai.tasks.repair
+	// Not `preference.ai.connection`: this task may be pinned somewhere else, and by default it is
+	// -- to Ollama, so turning it on never starts sending whole transcripts to a paid API just
+	// because that is where summaries run.
+	const connection = useMemo(() => connectionFor(preference.ai, 'repair'), [preference.ai])
 	const client = useMemo<AiClient>(() => createClient(connection), [connection])
 
 	const clearReport = useCallback(

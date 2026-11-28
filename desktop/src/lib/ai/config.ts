@@ -37,6 +37,21 @@ export interface AiTask {
 	/** A preset id from `presets`, or `custom` once the prompt was edited. */
 	preset: string
 	prompt: string
+	/**
+	 * Fields this task overrides on the shared connection, when it does not run where the others do.
+	 *
+	 * An override, not a second connection: everything left out still comes from `connection`, so a
+	 * task pinned to Ollama follows the same `ollamaBaseUrl` and the same context size the user set
+	 * once. Absent means "run where everything else runs", which stays the answer for every task
+	 * but repair.
+	 *
+	 * Repair needs it because it is the only task that sends the whole transcript -- the cost scales
+	 * with recording length rather than with how much the user asked for -- and because its output
+	 * is judged line by line anyway. A weaker local model proposes worse repairs and more of them
+	 * are refused, which costs quality and never fidelity, so this is the one task where trading the
+	 * strong paid model for a free local one has a bounded downside.
+	 */
+	connection?: Partial<AiConnection>
 }
 
 export interface AiSettings {
@@ -138,8 +153,24 @@ export const DEFAULT_AI: AiSettings = {
 		// transcript rather than a sample or a summary of it, so it is also the one whose cost
 		// scales with recording length -- a five-hour meeting is several requests of nothing but
 		// transcript. It stays something a user asks for, one transcript at a time.
-		repair: { enabled: false, preset: 'terms', prompt: presetPrompt('terms') },
+		// Pinned to Ollama, so turning it on does not quietly start sending whole transcripts to a
+		// paid API because that is where summaries happen to run. The user can point it anywhere,
+		// including back at the shared connection; this is the default, not a restriction.
+		repair: { enabled: false, preset: 'terms', prompt: presetPrompt('terms'), connection: { platform: 'ollama', model: defaultModel('ollama') } },
 	},
+}
+
+/**
+ * The connection one task actually runs on: the shared one, with that task's overrides applied.
+ *
+ * Returns the shared object itself when a task overrides nothing, because `useSummaries` and
+ * `useTermRepair` build their client from this with a `useMemo` keyed on it -- a fresh object every
+ * render is a fresh client every render.
+ */
+export function connectionFor(settings: AiSettings, task: keyof AiSettings['tasks']): AiConnection {
+	const override = settings.tasks[task]?.connection
+	if (!override || Object.keys(override).length === 0) return settings.connection
+	return { ...settings.connection, ...override }
 }
 
 function isTask(value: unknown): value is AiTask {
@@ -161,13 +192,21 @@ export function withTaskDefaults(settings: AiSettings): AiSettings {
 	const summary = settings?.tasks?.summary
 	const dictation = settings?.tasks?.dictation
 	const repair = settings?.tasks?.repair
-	if (settings?.connection && isTask(summary) && isTask(dictation) && isTask(repair)) return settings
+	if (settings?.connection && isTask(summary) && isTask(dictation) && isTask(repair) && repair.connection !== undefined) return settings
 	return {
 		connection: settings?.connection ?? { ...DEFAULT_AI.connection },
 		tasks: {
 			summary: { ...DEFAULT_AI.tasks.summary, ...(isTask(summary) ? summary : {}) },
 			dictation: isTask(dictation) ? dictation : { ...DEFAULT_AI.tasks.dictation },
-			repair: isTask(repair) ? repair : { ...DEFAULT_AI.tasks.repair },
+			// An absent override is "never set", not "deliberately shared" -- the two have to be
+			// distinguishable, or a user who chose the shared connection on purpose gets pinned back
+			// to Ollama on every launch. So absent is backfilled with the default and an explicit
+			// `{}` means shared; the settings row writes `{}` rather than deleting the field.
+			// Without this, a config written by the build that added the repair task but not this
+			// override would keep running the whole transcript through the shared paid connection.
+			repair: isTask(repair)
+				? { ...repair, connection: repair.connection ?? { ...DEFAULT_AI.tasks.repair.connection } }
+				: { ...DEFAULT_AI.tasks.repair, connection: { ...DEFAULT_AI.tasks.repair.connection } },
 		},
 	}
 }
@@ -214,7 +253,7 @@ export function migrateLegacy(legacy: LegacyLlmConfig | null | undefined, autoSu
 			// Not inherited from the old switch: that switch meant "summarize", and turning on a task
 			// that rewrites the transcript because a user once enabled summaries would be a setting
 			// they never chose.
-			repair: { ...DEFAULT_AI.tasks.repair },
+			repair: { ...DEFAULT_AI.tasks.repair, connection: { ...DEFAULT_AI.tasks.repair.connection } },
 		},
 	}
 }
