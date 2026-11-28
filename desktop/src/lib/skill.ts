@@ -115,6 +115,7 @@ function transcriptsSection(context: SkillContext) {
 		'  "version": 1,',
 		'  "name": "team-standup",',
 		'  "sourcePath": "/path/to/the/original/media.mp3",',
+		'  "sourceUrl": "https://example.com/watch?v=… — only when the media was downloaded from a link",',
 		'  "createdAt": "2026-08-20T09:30:15.000Z",',
 		'  "language": "english",',
 		'  "modelPath": "/path/to/ggml-medium.bin",',

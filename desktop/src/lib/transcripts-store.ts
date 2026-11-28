@@ -45,6 +45,15 @@ export interface TranscriptRecord {
 	version: number
 	name: string
 	sourcePath: string
+	/**
+	 * The link a URL job was downloaded from, when it was one.
+	 *
+	 * `sourcePath` cannot carry this: for a URL or a recording it is rewritten to the project's own
+	 * copy of the media, so the origin is gone the moment the project becomes durable. The link
+	 * itself was never stored anywhere -- `use-audio-download` discarded it as soon as yt-dlp
+	 * returned a path -- which left a transcript of a talk with no way back to the talk.
+	 */
+	sourceUrl?: string
 	/** ISO 8601 */
 	createdAt: string
 	language?: string
@@ -96,6 +105,8 @@ export interface SaveTranscriptInput {
 	language?: string
 	modelPath?: string | null
 	createdAt?: Date
+	/** The link this media was downloaded from, for a URL job. */
+	sourceUrl?: string
 }
 
 export interface SaveTranscriptResult {
@@ -296,6 +307,8 @@ export async function saveTranscript(input: SaveTranscriptInput): Promise<SaveTr
 			createdAt: createdAt.toISOString(),
 			language: input.language,
 			modelPath: input.modelPath ?? null,
+			// Conditional, so a file-sourced record has no empty `sourceUrl` key to read as "no origin".
+			...(input.sourceUrl ? { sourceUrl: input.sourceUrl } : {}),
 			segments: input.segments,
 		}
 
@@ -374,6 +387,10 @@ export async function readTranscript(path: string): Promise<TranscriptRecord | n
 			version: typeof parsed.version === 'number' ? parsed.version : TRANSCRIPT_VERSION,
 			name: parsed.name,
 			sourcePath: typeof parsed.sourcePath === 'string' ? parsed.sourcePath : '',
+			// This reader is an allowlist: a field missing from it is dropped on the way back, however
+			// faithfully it was written. That is how the first attempt at `sourceUrl` reached the disk
+			// and stayed invisible to every consumer, including the installed agent skill.
+			sourceUrl: typeof parsed.sourceUrl === 'string' && parsed.sourceUrl ? parsed.sourceUrl : undefined,
 			createdAt: typeof parsed.createdAt === 'string' ? parsed.createdAt : new Date(0).toISOString(),
 			language: typeof parsed.language === 'string' ? parsed.language : undefined,
 			modelPath: typeof parsed.modelPath === 'string' ? parsed.modelPath : null,

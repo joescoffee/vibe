@@ -132,6 +132,13 @@ describe('provenance', () => {
 		)
 	})
 
+	it('keeps a link whole, host and all', () => {
+		// The counterpart to the rule below. Shortening a path protects the user; shortening a URL
+		// to its last slash-separated piece destroys the only part worth keeping.
+		const out = serialize('md', { provenance: { source: 'https://example.com/watch?v=abc123' } })
+		expect(out).toContain('source: "https://example.com/watch?v=abc123"')
+	})
+
 	it('names the file, never the path it sat in', () => {
 		// An export gets shared. The record holds absolute paths under the user's home; the file
 		// name carries the whole provenance value without carrying their directory layout.

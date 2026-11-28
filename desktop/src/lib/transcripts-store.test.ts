@@ -105,6 +105,40 @@ describe('project media ownership', () => {
 		expect(disk.files.has('/temp/meeting.wav')).toBe(false)
 	})
 
+	it('keeps the link a URL job came from, and writes no key when there was none', async () => {
+		// `sourcePath` is rewritten to the project's own copy of the media for a URL job, so it
+		// cannot carry the origin. Until `sourceUrl` existed the link was discarded the moment
+		// yt-dlp returned a path, which left a transcript of a talk with no way back to the talk.
+		disk.files.set('/temp/download.m4a', new Uint8Array([1, 2, 3]))
+		const withUrl = await saveTranscript({
+			name: 'Url-talk',
+			sourcePath: '/temp/download.m4a',
+			projectsPath: '/media/projects',
+			moveSourceMedia: true,
+			createdAt,
+			segments: [],
+			sourceUrl: 'https://example.com/watch?v=abc123',
+		})
+		const record = await readTranscript(withUrl!.recordPath)
+		expect(record?.sourceUrl).toBe('https://example.com/watch?v=abc123')
+		// The two fields now say different things on purpose: where the bytes are, and where they
+		// came from. Asserting both is what proves the second is not just a copy of the first.
+		expect(record?.sourcePath).toBe(withUrl?.mediaPath)
+
+		disk.files.set('/user/local.wav', new Uint8Array([4, 5, 6]))
+		const withoutUrl = await saveTranscript({
+			name: 'File-local',
+			sourcePath: '/user/local.wav',
+			projectsPath: '/media/projects',
+			createdAt,
+			segments: [],
+		})
+		const plain = await readTranscript(withoutUrl!.recordPath)
+		// Undefined on the way back, and `JSON.stringify` omits an undefined key, so the file
+		// itself carries no `sourceUrl` at all rather than an empty one.
+		expect(plain?.sourceUrl).toBeUndefined()
+	})
+
 	it('moves Vibe-created media into the selected projects folder', async () => {
 		disk.files.set('/temp/capture.wav', new Uint8Array([1, 2, 3]))
 
