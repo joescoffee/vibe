@@ -119,6 +119,7 @@ function transcriptsSection(context: SkillContext) {
 		'  "createdAt": "2026-08-20T09:30:15.000Z",',
 		'  "language": "english",',
 		'  "modelPath": "/path/to/ggml-medium.bin",',
+		'  "initPrompt": "the decoder seed in force — for Chinese it is what chose the script",',
 		'  "audioFile": "audio.mp3",',
 		'  "segments": [{ "start": 0, "stop": 240, "text": "Quick recap of yesterday." }],',
 		'  "summary": "optional — the last AI summary made in Vibe"',

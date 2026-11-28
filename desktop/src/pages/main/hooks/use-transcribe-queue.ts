@@ -394,6 +394,7 @@ export function useTranscribeQueue(): TranscribeQueue {
 				language: current.modelOptions.lang,
 				modelPath: current.modelPath,
 				sourceUrl: job.sourceUrl,
+				initPrompt: current.modelOptions.init_prompt,
 			}).then((saved) => {
 				if (!saved) {
 					// A transcription that finished and then vanished is the worst failure this app

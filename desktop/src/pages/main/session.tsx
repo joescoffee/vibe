@@ -14,6 +14,7 @@ import { notifyTranscriptsChanged, saveTranscript, TRANSCRIPT_VERSION, type Tran
 import type { NamedPath, ProjectSource } from '~/lib/types'
 import { useConfirmExit } from '~/lib/use-confirm-exit'
 import { isHotkeyRecordingActive } from '~/lib/recording-session'
+import { nameFromUrl } from '~/lib/ytdlp'
 import { useRecordingShortcut } from '~/providers/recording-shortcut'
 import { ErrorModalContext } from '~/providers/error-modal'
 import { usePreferenceProvider, type Preference } from '~/providers/preference'
@@ -137,7 +138,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 		// always a single media file. Going direct is also what keeps each link attached to the
 		// path it produced, which a flattened `string[]` cannot express.
 		const files = await Promise.all(
-			downloads.map(async ({ path, url }) => ({ ...(await pathToNamedPath(path)), source: 'url' as const, sourceUrl: url })),
+			// The link names the project. `pathToNamedPath` alone would name it after yt-dlp's
+			// staging file -- a date and ten random characters -- which is why a folder of
+			// downloads used to be unidentifiable without opening each one.
+			downloads.map(async ({ path, url }) => ({ ...(await pathToNamedPath(path)), name: nameFromUrl(url), source: 'url' as const, sourceUrl: url })),
 		)
 		if (files.length) enqueueRef.current(files)
 	}, [])
