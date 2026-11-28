@@ -27,6 +27,7 @@ const rendering: ExportRendering = {
 	theme: 'light',
 	showTimestamps: true,
 	showSpeakers: true,
+	tidy: false,
 	speakerLabel: 'Speaker',
 	labels: { transcript: 'Transcript', summary: 'Summary' },
 }

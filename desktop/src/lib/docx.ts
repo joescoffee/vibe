@@ -1,7 +1,7 @@
 import { AlignmentType, Document, HeadingLevel, Packer, Paragraph, TextRun } from 'docx'
 import { formatDuration } from '~/components/html-view'
 import { speakerName, type Segment, type SpeakerNames } from './transcript'
-import { mergeSpeakerTurns } from './transcript-export'
+import { proseSegments } from './transcript-export'
 
 export interface DocxExportOptions {
 	content?: 'transcript' | 'summary' | 'both'
@@ -11,6 +11,8 @@ export interface DocxExportOptions {
 	summary?: string
 	transcriptLabel?: string
 	summaryLabel?: string
+	/** Run the deterministic cleaning, matching whatever the other prose formats were given. */
+	tidy?: boolean
 }
 
 /**
@@ -71,7 +73,7 @@ export async function toDocx(title: string, segments: Segment[], direction: 'rtl
 	const paragraphs: Paragraph[] = []
 	// Same grouping the markdown and text exports use; a docx that disagreed with them about
 	// where a paragraph ends would be a second shape of the same transcript.
-	for (const segment of mergeSpeakerTurns(segments)) {
+	for (const segment of proseSegments(segments, options.tidy)) {
 		const text = segment.text.trim()
 		if (!text) continue
 		const metadata = [

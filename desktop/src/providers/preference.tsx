@@ -32,6 +32,8 @@ export interface ExportOptions {
 	theme: 'light' | 'dark'
 	showTimestamps: boolean
 	showSpeakers: boolean
+	/** Deterministic cleaning of the prose formats. The saved record is never touched by it. */
+	tidy: boolean
 }
 
 export const DEFAULT_EXPORT_OPTIONS: ExportOptions = {
@@ -40,6 +42,9 @@ export const DEFAULT_EXPORT_OPTIONS: ExportOptions = {
 	theme: 'light',
 	showTimestamps: false,
 	showSpeakers: true,
+	// Off. Cleaning changes what the exported text says, so it is the user who turns it on --
+	// in the dialog, where the preview shows them exactly what it did.
+	tidy: false,
 }
 
 export interface AdvancedTranscribeOptions {

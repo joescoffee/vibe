@@ -1,6 +1,6 @@
 import { Document, Page, StyleSheet, Text, View } from '@react-pdf/renderer'
 import type { Segment } from '~/lib/transcript'
-import { includesSummary, includesTranscript, mergeSpeakerTurns, segmentMetadata, type TranscriptExportOptions } from '~/lib/transcript-export'
+import { includesSummary, includesTranscript, proseSegments, segmentMetadata, type TranscriptExportOptions } from '~/lib/transcript-export'
 
 /**
  * Two families, because no one bundled font draws everything this app has to export.
@@ -83,7 +83,7 @@ export function TranscriptDocument({ segments, summary, options, labels, family 
 
 				{showTranscript && both && <Text style={styles.heading}>{plain(labels.transcript)}</Text>}
 				{showTranscript &&
-					mergeSpeakerTurns(segments).map((segment, index) => {
+					proseSegments(segments, options.tidy).map((segment, index) => {
 						const text = segment.text.trim()
 						if (!text) return null
 						const metadata = segmentMetadata(segment, options)

@@ -134,6 +134,9 @@ export function AutoExportSection({ vm }: { vm: SettingsViewModel }) {
 				<SettingsRow label={m.showSpeakers()}>
 					<Switch checked={exportOptions.showSpeakers} onCheckedChange={(showSpeakers) => updateExport({ showSpeakers })} />
 				</SettingsRow>
+				<SettingsRow label={m.tidyText()} description={m.tidyTextInfo()}>
+					<Switch checked={exportOptions.tidy} onCheckedChange={(tidy) => updateExport({ tidy })} />
+				</SettingsRow>
 			</SettingsGroup>
 		</div>
 	)
