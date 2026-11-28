@@ -1,5 +1,6 @@
 import type { TextFormat } from '~/components/format-select'
 import { formatTimestamp, speakerName, type Segment, type SpeakerNames } from '~/lib/transcript'
+import { detectScript } from '~/lib/script-mix'
 import { tidyTranscript } from '~/lib/transcript-tidy'
 
 export type TranscriptExportContent = 'transcript' | 'summary' | 'both'
@@ -21,6 +22,8 @@ export interface TranscriptProvenance {
 	language?: string
 	/** The model that produced the text. Rendered as a file name, for the same reason as `source`. */
 	model?: string
+	/** Overrides what the serializer measures from the text; normally left to it. */
+	script?: 'traditional' | 'simplified' | 'mixed'
 }
 
 export interface TranscriptExportOptions {
@@ -64,13 +67,19 @@ function sourceLabel(value: string) {
 	return /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : fileName(trimmed)
 }
 
-export function provenanceEntries(provenance: TranscriptProvenance | undefined): [string, string][] {
-	if (!provenance) return []
+export function provenanceEntries(provenance: TranscriptProvenance | undefined, segments: Segment[] = []): [string, string][] {
+	// Measured here rather than asked of the caller. Whisper has one `zh` language and no script
+	// control, so a long recording can start Traditional and drift to Simplified; the text is right
+	// here and every caller would otherwise have to remember to look. `undefined` for anything
+	// without Chinese in it, so a non-Chinese transcript gains no field it cannot have an opinion on.
+	const script = provenance?.script ?? detectScript(segments.map((segment) => segment.text).join(''))
+	if (!provenance && !script) return []
 	const pairs: [string, string | undefined][] = [
-		['source', provenance.source && sourceLabel(provenance.source)],
-		['transcribed', provenance.createdAt?.trim()],
-		['language', provenance.language?.trim()],
-		['model', provenance.model && fileName(provenance.model)],
+		['source', provenance?.source && sourceLabel(provenance.source)],
+		['transcribed', provenance?.createdAt?.trim()],
+		['language', provenance?.language?.trim()],
+		['script', script],
+		['model', provenance?.model && fileName(provenance.model)],
 	]
 	return pairs.filter((pair): pair is [string, string] => Boolean(pair[1]))
 }
@@ -82,8 +91,8 @@ export function provenanceEntries(provenance: TranscriptProvenance | undefined):
  * `: ` anywhere, and both the title and a file name are user text; JSON string syntax is valid
  * YAML, so quoting everything is correct and is one rule instead of several.
  */
-function frontMatter(options: TranscriptExportOptions) {
-	const entries = provenanceEntries(options.provenance)
+function frontMatter(options: TranscriptExportOptions, segments: Segment[]) {
+	const entries = provenanceEntries(options.provenance, segments)
 	if (!entries.length) return ''
 	const title = options.title.trim()
 	const lines: [string, string][] = title ? [['title', title], ...entries] : entries
@@ -205,7 +214,7 @@ function serializeMarkdown(segments: Segment[], summary: string, options: Transc
 		.join('\n\n')
 	const content = sectioned(transcript, summary, options, (heading) => `## ${heading}`)
 	const body = options.title.trim() ? `# ${options.title.trim()}\n\n${content}` : content
-	const head = frontMatter(options)
+	const head = frontMatter(options, segments)
 	return head ? `${head}\n\n${body}` : body
 }
 
@@ -283,7 +292,7 @@ function serializeJson(segments: Segment[], summary: string, options: Transcript
 		direction: options.direction,
 	}
 	if (options.title.trim()) output.title = options.title.trim()
-	const provenance = provenanceEntries(options.provenance)
+	const provenance = provenanceEntries(options.provenance, segments)
 	if (provenance.length) output.source = Object.fromEntries(provenance)
 	if (includesTranscript(options.content)) {
 		output.transcript = segments.map((segment) => {

@@ -206,6 +206,24 @@ describe('provenance', () => {
 		expect(out).toContain('source: "a \\"quoted\\": name.wav"')
 	})
 
+	it('reports the script it measured from the text', () => {
+		// The one provenance field nobody has to supply: it is a property of the text, which the
+		// serializer already holds. A corpus where half the files drifted to Simplified is a real
+		// retrieval failure, and until this field existed nothing recorded that it had happened.
+		const drifted: Segment[] = [
+			{ start: 0, stop: 100, text: '我們看到最大的優勢是它可以年年漲價,消費者還是照買。' },
+			{ start: 100, stop: 200, text: '那我们一样用一个生活化的例子来介绍,这样可能会比较好理解。' },
+		]
+		const out = serializeTranscriptExport('md', drifted, '', { ...options, content: 'transcript', provenance: { language: 'zh' } })
+		expect(out).toContain('script: "mixed"')
+	})
+
+	it('adds no script field to a transcript with no Chinese in it', () => {
+		// `undefined`, not a guess. An English export must not carry an opinion the text cannot
+		// support -- the same rule the whole block follows.
+		expect(serialize('md', { provenance: { language: 'en' } })).not.toContain('script:')
+	})
+
 	it('json carries the same facts in a source object', () => {
 		const parsed = JSON.parse(serialize('json', { provenance }))
 		expect(parsed.source).toEqual({
