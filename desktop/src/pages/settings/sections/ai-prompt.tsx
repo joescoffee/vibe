@@ -11,22 +11,26 @@ import { presetLabel, type AiTaskId } from './ai'
 
 /** The prompt must have somewhere to put the text. `%s` is the pre-3.2 spelling and still works. */
 export function promptHasBody(prompt: string, task: AiTaskId) {
-	const body = task === 'summary' ? PLACEHOLDERS.transcript : PLACEHOLDERS.text
+	const body = task === 'dictation' ? PLACEHOLDERS.text : PLACEHOLDERS.transcript
 	return prompt.includes(body) || prompt.includes('%s')
 }
 
 /** Chips that describe what each placeholder becomes; clicking one inserts it at the caret. */
 function placeholdersFor(task: AiTaskId): Array<{ token: string; hint: string }> {
-	return task === 'summary'
-		? [
-				{ token: PLACEHOLDERS.transcript, hint: m.placeholderTranscript() },
-				{ token: PLACEHOLDERS.language, hint: m.placeholderLanguage() },
-				{ token: PLACEHOLDERS.speakers, hint: m.placeholderSpeakers() },
-			]
-		: [
-				{ token: PLACEHOLDERS.text, hint: m.placeholderText() },
-				{ token: PLACEHOLDERS.language, hint: m.placeholderLanguage() },
-			]
+	if (task === 'dictation')
+		return [
+			{ token: PLACEHOLDERS.text, hint: m.placeholderText() },
+			{ token: PLACEHOLDERS.language, hint: m.placeholderLanguage() },
+		]
+	// Repair gets the transcript and nothing else: it is the one task whose reply is read back by
+	// line number, so a prompt that mentions the language or the speakers invites the model to act
+	// on them -- and a translated line is a line the judge throws away.
+	if (task === 'repair') return [{ token: PLACEHOLDERS.transcript, hint: m.placeholderTranscript() }]
+	return [
+		{ token: PLACEHOLDERS.transcript, hint: m.placeholderTranscript() },
+		{ token: PLACEHOLDERS.language, hint: m.placeholderLanguage() },
+		{ token: PLACEHOLDERS.speakers, hint: m.placeholderSpeakers() },
+	]
 }
 
 /**

@@ -73,7 +73,14 @@ vi.mock('@tauri-apps/plugin-fs', () => ({
 	readDir: async () => [],
 }))
 
-import { readTranscript, renameTranscript, resolveProjectAudio, saveTranscript } from './transcripts-store'
+import {
+	applyTranscriptRepair,
+	readTranscript,
+	renameTranscript,
+	resolveProjectAudio,
+	saveTranscript,
+	updateTranscriptRepairedSegments,
+} from './transcripts-store'
 
 const createdAt = new Date(2026, 7, 26, 10, 20, 30)
 const segments = [{ start: 0, stop: 100, text: 'Hello' }]
@@ -310,5 +317,74 @@ describe('project media ownership', () => {
 		expect(await renameTranscript(saved!.recordPath, 'Broken')).toBeNull()
 		expect(await readTranscript(saved!.recordPath)).not.toBeNull()
 		expect(disk.directories.has('/media/projects/Broken-20260826-102030')).toBe(false)
+	})
+})
+
+describe('a repair stored beside the transcript', () => {
+	const repaired = [{ start: 0, stop: 100, text: 'Hallo' }]
+
+	async function project() {
+		disk.files.set('/temp/talk.wav', new Uint8Array([1]))
+		const saved = await saveTranscript({
+			name: 'Talk',
+			sourcePath: '/temp/talk.wav',
+			projectsPath: '/media/projects',
+			moveSourceMedia: true,
+			createdAt,
+			segments,
+		})
+		return saved!.recordPath
+	}
+
+	it('survives the read, which is an allowlist and drops whatever it does not name', async () => {
+		const path = await project()
+
+		expect(await updateTranscriptRepairedSegments(path, repaired)).toBe(true)
+
+		const record = await readTranscript(path)
+		expect(record?.repairedSegments).toEqual(repaired)
+		expect(record?.segments).toEqual(segments)
+	})
+
+	it('is absent, not empty, on a transcript nobody repaired', async () => {
+		expect((await readTranscript(await project()))?.repairedSegments).toBeUndefined()
+	})
+
+	it('is cleared by an empty array rather than stored as one', async () => {
+		const path = await project()
+		await updateTranscriptRepairedSegments(path, repaired)
+
+		expect(await updateTranscriptRepairedSegments(path, [])).toBe(true)
+
+		const record = await readTranscript(path)
+		expect(record?.repairedSegments).toBeUndefined()
+		expect(record?.segments).toEqual(segments)
+	})
+
+	it('becomes the transcript when accepted, and stops being an offer in the same write', async () => {
+		const path = await project()
+		await updateTranscriptRepairedSegments(path, repaired)
+
+		expect(await applyTranscriptRepair(path)).toBe(true)
+
+		const record = await readTranscript(path)
+		expect(record?.segments).toEqual(repaired)
+		expect(record?.repairedSegments).toBeUndefined()
+	})
+
+	it('cannot be accepted when there is none, so the transcript is never rewritten with itself', async () => {
+		const path = await project()
+
+		expect(await applyTranscriptRepair(path)).toBe(false)
+		expect((await readTranscript(path))?.segments).toEqual(segments)
+	})
+
+	it('refuses a record whose segments are missing rather than reading it as a silent transcript', async () => {
+		const path = await project()
+		const stored = JSON.parse(disk.files.get(path) as string)
+		delete stored.segments
+		disk.files.set(path, JSON.stringify(stored))
+
+		expect(await readTranscript(path)).toBeNull()
 	})
 })

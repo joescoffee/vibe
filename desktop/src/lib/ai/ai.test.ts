@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { DEFAULT_AI, migrateLegacy, modernizePrompt, presetPrompt } from './config'
+import { DEFAULT_AI, migrateLegacy, modernizePrompt, presetPrompt, withTaskDefaults, type AiSettings } from './config'
 import { chunkLines, createClient, fillPrompt, inputBudgetBytes, testConnection } from './client'
 
 const fetchMock = vi.fn()
@@ -109,5 +109,74 @@ describe('createClient', () => {
 		fetchMock.mockResolvedValue({ ok: true, json: async () => ({ content: [{ text: 'OK' }] }) })
 		const result = await testConnection(DEFAULT_AI.connection)
 		expect(result).toMatchObject({ ok: true, reply: 'OK' })
+	})
+})
+
+describe('withTaskDefaults', () => {
+	// The store hands back the object it stored, not the default merged with it, so every task
+	// added after a release is undefined on every installation that predates it -- and the type
+	// says it cannot be, because the stored JSON is cast rather than parsed. These are the shapes
+	// a real config file has, not hypotheticals.
+	it('fills a task a 3.2-era config never heard of', () => {
+		const stored = {
+			connection: DEFAULT_AI.connection,
+			tasks: { summary: DEFAULT_AI.tasks.summary, dictation: DEFAULT_AI.tasks.dictation },
+		} as unknown as AiSettings
+
+		const settings = withTaskDefaults(stored)
+
+		expect(settings.tasks.repair).toEqual(DEFAULT_AI.tasks.repair)
+		expect(settings.tasks.repair.enabled).toBe(false)
+	})
+
+	it('keeps an edited prompt and an enabled switch exactly as stored', () => {
+		const stored = {
+			connection: { ...DEFAULT_AI.connection, platform: 'ollama' },
+			tasks: {
+				summary: { ...DEFAULT_AI.tasks.summary, enabled: true, preset: 'custom', prompt: 'mine {transcript}' },
+				dictation: DEFAULT_AI.tasks.dictation,
+			},
+		} as unknown as AiSettings
+
+		const settings = withTaskDefaults(stored)
+
+		expect(settings.connection.platform).toBe('ollama')
+		expect(settings.tasks.summary).toMatchObject({ enabled: true, preset: 'custom', prompt: 'mine {transcript}' })
+		expect(settings.tasks.summary.autoOnFinish).toBe(false)
+	})
+
+	it('returns the same object when nothing is missing, because a new one every render is a new connection every render', () => {
+		expect(withTaskDefaults(DEFAULT_AI)).toBe(DEFAULT_AI)
+	})
+
+	it('replaces a task stored as something that is not a task', () => {
+		const stored = { connection: DEFAULT_AI.connection, tasks: { ...DEFAULT_AI.tasks, repair: 'yes' } } as unknown as AiSettings
+
+		expect(withTaskDefaults(stored).tasks.repair).toEqual(DEFAULT_AI.tasks.repair)
+	})
+
+	it('survives a config with no tasks at all', () => {
+		expect(withTaskDefaults({ connection: DEFAULT_AI.connection } as unknown as AiSettings).tasks).toEqual(DEFAULT_AI.tasks)
+	})
+})
+
+describe('the repair preset', () => {
+	it('asks for the transcript, because the code fills that placeholder and no other', () => {
+		expect(presetPrompt('terms')).toContain('{transcript}')
+	})
+
+	it('asks for the numbering the reply is read back by', () => {
+		// Not decoration: `applyRepairs` matches lines by number and refuses what it cannot match,
+		// so a prompt that stops asking for numbers produces no repair rather than a worse one.
+		expect(presetPrompt('terms')).toMatch(/number/i)
+	})
+
+	it('is off by default, and has no auto-run switch to turn on', () => {
+		expect(DEFAULT_AI.tasks.repair.enabled).toBe(false)
+		expect(DEFAULT_AI.tasks.repair).not.toHaveProperty('autoOnFinish')
+	})
+
+	it('is not inherited from the pre-3.2 summarize switch', () => {
+		expect(migrateLegacy({ enabled: true, prompt: 'summarize %s' }).tasks.repair.enabled).toBe(false)
 	})
 })

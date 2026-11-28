@@ -21,6 +21,8 @@ import {
 	renameTranscript,
 	saveTranscript,
 	updateTranscriptSegments,
+	updateTranscriptRepairedSegments,
+	applyTranscriptRepair,
 	updateTranscriptSpeakerNames,
 	updateTranscriptSummary,
 	updateTranscriptThread,
@@ -67,6 +69,8 @@ export interface Job {
 	summary?: string
 	/** Questions asked about this transcript and their answers, oldest first. */
 	thread?: AiThreadEntry[]
+	/** A repair waiting to be accepted or discarded; `segments` is untouched while it sits here. */
+	repairedSegments?: Segment[]
 	/** Names the user gave the diarized speakers, by zero-based speaker index. */
 	speakerNames?: SpeakerNames
 	/** What auto-export did with this transcript, when it ran. */
@@ -132,6 +136,10 @@ export interface TranscribeQueue {
 	setJobSummary: (jobId: string, summary: string) => void
 	/** Replace the question-and-answer thread of a job. Persists like the summary. */
 	setJobThread: (jobId: string, thread: AiThreadEntry[]) => void
+	/** Offer a repair for review, or withdraw one with an empty array. Never touches `segments`. */
+	setJobRepairedSegments: (jobId: string, repairedSegments: Segment[]) => void
+	/** Accept the offered repair: its lines become the transcript and the offer is gone. */
+	applyJobRepair: (jobId: string) => void
 	/** Name one diarized speaker; an empty name restores "Speaker N". Persists like the segment edits. */
 	setSpeakerName: (jobId: string, speaker: number, name: string) => void
 	/** Attribute one line to a speaker: a line diarization missed, or one it got wrong. */
@@ -711,6 +719,9 @@ export function useTranscribeQueue(): TranscribeQueue {
 				hydrated: true,
 				summary: record.summary,
 				thread: record.thread,
+				// A repair outlives the session that proposed it, so reopening a project has to bring
+				// the offer back -- a stored field nobody hydrates is a stored field nobody can see.
+				repairedSegments: record.repairedSegments,
 				speakerNames: record.speakerNames,
 			}
 			pinnedRef.current = true
@@ -844,6 +855,34 @@ export function useTranscribeQueue(): TranscribeQueue {
 		[commit, writeBack],
 	)
 
+	const setJobRepairedSegments = useCallback(
+		(jobId: string, repairedSegments: Segment[]) => {
+			const job = jobsRef.current.find((candidate) => candidate.id === jobId)
+			if (!job) return
+			const next = repairedSegments.length > 0 ? repairedSegments : undefined
+			commit(jobsRef.current.map((candidate) => (candidate.id === jobId ? { ...candidate, repairedSegments: next } : candidate)))
+			if (job.savedPath) writeBack(job.id, updateTranscriptRepairedSegments(job.savedPath, repairedSegments))
+		},
+		[commit, writeBack],
+	)
+
+	/**
+	 * Accepting a repair goes through the same two fields in one store write as on disk, so the
+	 * screen can never show a transcript that is both repaired and still offering the repair.
+	 */
+	const applyJobRepair = useCallback(
+		(jobId: string) => {
+			const job = jobsRef.current.find((candidate) => candidate.id === jobId)
+			if (!job?.repairedSegments?.length) return
+			const segments = job.repairedSegments
+			commit(
+				jobsRef.current.map((candidate) => (candidate.id === jobId ? { ...candidate, segments, repairedSegments: undefined } : candidate)),
+			)
+			if (job.savedPath) writeBack(job.id, applyTranscriptRepair(job.savedPath))
+		},
+		[commit, writeBack],
+	)
+
 	const setSpeakerName = useCallback(
 		(jobId: string, speaker: number, name: string) => {
 			const job = jobsRef.current.find((candidate) => candidate.id === jobId)
@@ -902,6 +941,8 @@ export function useTranscribeQueue(): TranscribeQueue {
 		previewJobName,
 		setJobSummary,
 		setJobThread,
+		setJobRepairedSegments,
+		applyJobRepair,
 		setSpeakerName,
 		setSegmentSpeaker,
 		cancelCurrent,

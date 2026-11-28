@@ -11,7 +11,7 @@ import { ModifyState } from '~/lib/types'
 import { supportedLanguages } from '~/lib/i18n'
 import { getLocale, getTextDirection, setLocale } from '~/paraglide/runtime.js'
 import { m } from '~/paraglide/messages.js'
-import { DEFAULT_AI, migrateLegacy, type AiSettings } from '~/lib/ai'
+import { DEFAULT_AI, migrateLegacy, withTaskDefaults, type AiSettings } from '~/lib/ai'
 import { readConfig } from '~/lib/config-store'
 import { message } from '@tauri-apps/plugin-dialog'
 import { invoke } from '@tauri-apps/api/core'
@@ -247,7 +247,7 @@ export function PreferenceProvider({ children }: { children: ReactNode }) {
 	const [projectsPath, setProjectsPath] = usePersisted<string | null>(CONFIG_KEYS.projectsPath, null)
 	const [autoExport, setAutoExport] = usePersisted<AutoExportSettings>(CONFIG_KEYS.autoExport, DEFAULT_AUTO_EXPORT)
 	// The pre-3.2 `summarize.llm` object is read once when `ai` is missing, so nobody loses a key or a prompt.
-	const [ai, setAi] = usePersisted<AiSettings>(
+	const [storedAi, setAi] = usePersisted<AiSettings>(
 		CONFIG_KEYS.ai,
 		useMemo(
 			() =>
@@ -258,6 +258,10 @@ export function PreferenceProvider({ children }: { children: ReactNode }) {
 			[],
 		),
 	)
+	// A config written before a task existed has no entry for it, and the store hands back what it
+	// stored rather than merging it over the default -- so this is what keeps `tasks.repair` from
+	// being undefined on every installation that predates it.
+	const ai = useMemo(() => withTaskDefaults(storedAi), [storedAi])
 	useEffect(() => {
 		// Once, at boot: writes the migrated shape so the file carries it from now on.
 		if (readConfig(CONFIG_KEYS.ai, null) === null && readConfig(CONFIG_KEYS.legacyLlmConfig, null) !== null) setAi(ai)

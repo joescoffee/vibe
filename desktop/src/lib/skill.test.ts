@@ -34,6 +34,42 @@ describe('composeSkill', () => {
 		expect(skill).toContain(context.vibeBinary!)
 	})
 
+	/**
+	 * A field the record carries and the skill never mentions is a field no agent reads. That is
+	 * not hypothetical here: `sourceUrl` and `initPrompt` were both stored for a release before
+	 * anything told an agent they existed, and the units of `start`/`stop` were documented as
+	 * milliseconds while the code wrote centiseconds -- a silent factor of ten in every citation.
+	 * This list is the one place to update when `TranscriptRecord` grows a field.
+	 */
+	it('names every field of the record an agent can read', () => {
+		const skill = composeSkill(context)
+		for (const field of [
+			'sourcePath',
+			'sourceUrl',
+			'createdAt',
+			'language',
+			'modelPath',
+			'initPrompt',
+			'audioFile',
+			'segments',
+			'speakerNames',
+			'summary',
+			'thread',
+			'repairedSegments',
+		]) {
+			// As a JSON key or in backticks, not merely somewhere in the prose. A bare `toContain`
+			// here passes `segments` on the strength of `repairedSegments` and `summary` on an
+			// ordinary English sentence, which would make this test agree with a document that
+			// documents nothing.
+			expect(skill, field).toMatch(new RegExp(`("${field}"|\`${field}\`)`))
+		}
+		expect(skill).toContain('centiseconds')
+	})
+
+	it('tells an agent a repair is a proposal, not the transcript', () => {
+		expect(composeSkill(context)).toMatch(/repairedSegments[\s\S]{0,400}proposal/)
+	})
+
 	it('still names both transcript layouts when the folder cannot be resolved', () => {
 		const skill = composeSkill({ ...context, transcriptsFolder: null, configPath: null, serverBinary: null, vibeBinary: null })
 		expect(skill).toContain('$HOME/Documents/Vibe')

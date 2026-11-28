@@ -44,6 +44,7 @@ export interface AiSettings {
 	tasks: {
 		summary: AiTask & { autoOnFinish: boolean }
 		dictation: AiTask
+		repair: AiTask
 	}
 }
 
@@ -58,7 +59,7 @@ const RULE = 'Output only the requested content. No introductions, explanations,
 
 export interface Preset {
 	id: string
-	task: 'summary' | 'dictation'
+	task: 'summary' | 'dictation' | 'repair'
 	prompt: string
 }
 
@@ -104,6 +105,16 @@ export const presets: Preset[] = [
 		task: 'dictation',
 		prompt: `${RULE}\n\nThis is dictated speech. Make it read like a relaxed chat message in the same language, keeping the meaning. Return the text only.\n\n"""\n{text}\n"""`,
 	},
+	// The repair prompt is the only one whose shape the code depends on: `transcript-repair.ts`
+	// reads the reply back by line number and refuses anything it cannot match, so a prompt that
+	// stops asking for numbered lines does not produce a worse repair -- it produces no repair at
+	// all. An edited prompt that drops the numbering is the one way to turn this task off by
+	// accident, which is why the line protocol is stated twice here.
+	{
+		id: 'terms',
+		task: 'repair',
+		prompt: `${RULE}\n\nThese are the lines of a speech-recognition transcript, numbered. Fix only clear recognition errors: a term, name or word the recognizer heard as a similar-sounding one. Keep everything else exactly as it is -- the same language, the same Chinese script (never convert Traditional to Simplified or back), the same wording, the same punctuation. Do not translate, summarize, rephrase, merge, split, add or remove anything.\n\nReturn every line, each starting with its own number exactly as given, and nothing else. Same count, same order.\n\n"""\n{transcript}\n"""`,
+	},
 ]
 
 export function presetPrompt(id: string) {
@@ -123,7 +134,42 @@ export const DEFAULT_AI: AiSettings = {
 	tasks: {
 		summary: { enabled: false, autoOnFinish: false, preset: 'summary', prompt: presetPrompt('summary') },
 		dictation: { enabled: false, preset: 'punctuation', prompt: presetPrompt('punctuation') },
+		// Off, and with no `autoOnFinish` to turn on. This is the one task that sends the whole
+		// transcript rather than a sample or a summary of it, so it is also the one whose cost
+		// scales with recording length -- a five-hour meeting is several requests of nothing but
+		// transcript. It stays something a user asks for, one transcript at a time.
+		repair: { enabled: false, preset: 'terms', prompt: presetPrompt('terms') },
 	},
+}
+
+function isTask(value: unknown): value is AiTask {
+	return typeof value === 'object' && value !== null && typeof (value as AiTask).enabled === 'boolean' && typeof (value as AiTask).prompt === 'string'
+}
+
+/**
+ * Fill in tasks a config written by an older version of Vibe does not have.
+ *
+ * The store returns a stored value whole, not merged over the default, so the moment a task is
+ * added here every existing installation reads `tasks.<new>` as undefined -- and the type says it
+ * cannot be, because the stored JSON is cast rather than parsed. The first render that touches
+ * `tasks.repair.enabled` on a 3.2-era config is a TypeError, and no type check anywhere sees it.
+ *
+ * Returns `settings` itself when nothing is missing. That identity matters: a fresh object every
+ * render is a fresh `connection` every render, and `useSummaries` builds its client from it.
+ */
+export function withTaskDefaults(settings: AiSettings): AiSettings {
+	const summary = settings?.tasks?.summary
+	const dictation = settings?.tasks?.dictation
+	const repair = settings?.tasks?.repair
+	if (settings?.connection && isTask(summary) && isTask(dictation) && isTask(repair)) return settings
+	return {
+		connection: settings?.connection ?? { ...DEFAULT_AI.connection },
+		tasks: {
+			summary: { ...DEFAULT_AI.tasks.summary, ...(isTask(summary) ? summary : {}) },
+			dictation: isTask(dictation) ? dictation : { ...DEFAULT_AI.tasks.dictation },
+			repair: isTask(repair) ? repair : { ...DEFAULT_AI.tasks.repair },
+		},
+	}
 }
 
 /** The default model for a platform, so switching platforms never leaves a Claude model on Ollama. */
@@ -165,6 +211,10 @@ export function migrateLegacy(legacy: LegacyLlmConfig | null | undefined, autoSu
 				prompt,
 			},
 			dictation: { ...DEFAULT_AI.tasks.dictation, enabled: Boolean(legacy.enabled) },
+			// Not inherited from the old switch: that switch meant "summarize", and turning on a task
+			// that rewrites the transcript because a user once enabled summaries would be a setting
+			// they never chose.
+			repair: { ...DEFAULT_AI.tasks.repair },
 		},
 	}
 }

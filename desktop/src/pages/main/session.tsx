@@ -22,6 +22,7 @@ import { useAudioDownload } from '~/pages/home/hooks/use-audio-download'
 import { useRecording } from '~/pages/home/hooks/use-recording'
 import { useDropTarget } from './hooks/use-drop-target'
 import { useSummaries, type Summaries } from './hooks/use-summaries'
+import { useTermRepair, type TermRepair } from './hooks/use-term-repair'
 import { useTranscribeQueue, type TranscribeQueue } from './hooks/use-transcribe-queue'
 
 export type SessionMode = 'idle' | 'working' | 'done'
@@ -35,6 +36,8 @@ export interface Session {
 	queue: TranscribeQueue
 	/** AI summaries of finished transcripts (settings → Summarize). */
 	summaries: Summaries
+	/** Proposed repairs of recognition errors, awaiting review (settings → AI). */
+	termRepair: TermRepair
 	preference: Preference
 	dragging: boolean
 	panel: IdlePanel
@@ -64,6 +67,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 	const { setState: setErrorModal } = useContext(ErrorModalContext)
 	const queue = useTranscribeQueue()
 	const summaries = useSummaries(queue)
+	const termRepair = useTermRepair(queue)
 	const [panel, setPanel] = useState<IdlePanel>('none')
 	const [collectingFolder, setCollectingFolder] = useState(false)
 	const [recordElapsed, setRecordElapsed] = useState(0)
@@ -347,6 +351,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 			mode,
 			queue,
 			summaries,
+			termRepair,
 			preference,
 			dragging,
 			panel,
@@ -358,7 +363,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 			browse,
 			startNew,
 		}),
-		[mode, queue, summaries, preference, dragging, panel, recording, recordElapsed, link, collectingFolder, browse, startNew],
+		[mode, queue, summaries, termRepair, preference, dragging, panel, recording, recordElapsed, link, collectingFolder, browse, startNew],
 	)
 
 	return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>

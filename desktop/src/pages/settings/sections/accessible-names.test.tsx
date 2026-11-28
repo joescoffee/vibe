@@ -152,12 +152,14 @@ const sections: SectionCase[] = [
 	// Two, not one. `devToolsEnabled` is `import.meta.env.DEV`, which vitest leaves on, so the
 	// developer group and its fake-update switch render here as they do in a dev build.
 	{ name: 'advanced', switches: 2, render: () => show(<AdvancedSection vm={vm} />) },
-	{ name: 'ai', switches: 3, render: () => show(<AiSection vm={vm} onOpenPrompt={noop} />) },
+	// Four: the summary task and its auto-on-finish switch, dictation, and the repair task.
+	{ name: 'ai', switches: 4, render: () => show(<AiSection vm={vm} onOpenPrompt={noop} />) },
 	{ name: 'dictation', switches: 3, render: () => show(<DictationSection vm={vm} onOpenCleanup={noop} />) },
 	{ name: 'api', switches: 1, render: () => show(<ApiSection vm={vm} />) },
 	{ name: 'models', switches: 1, render: () => show(<ModelsSection vm={vm} />) },
 	{ name: 'ai-prompt (summary)', switches: 1, render: () => show(<AiPromptSection vm={vm} task="summary" />) },
 	{ name: 'ai-prompt (dictation)', switches: 1, render: () => show(<AiPromptSection vm={vm} task="dictation" />) },
+	{ name: 'ai-prompt (repair)', switches: 1, render: () => show(<AiPromptSection vm={vm} task="repair" />) },
 	{ name: 'recording', switches: 3, render: () => show(<RecordingSection />) },
 	{ name: 'phone', switches: 1, render: () => show(<PhoneSection pairingOpen={false} onPairingChange={noop} />) },
 ]
