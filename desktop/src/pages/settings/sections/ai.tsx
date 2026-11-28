@@ -57,6 +57,7 @@ export function presetLabel(preset: string) {
 		punctuation: m.presetPunctuation,
 		formal: m.presetFormal,
 		casual: m.presetCasual,
+		terms: m.aiRepairTask,
 	}
 	return labels[preset]?.() ?? m.presetCustom()
 }
@@ -92,6 +93,12 @@ export function AiSection({ vm, onOpenPrompt }: { vm: SettingsViewModel; onOpenP
 						{m.aiEditPrompt()}
 					</Button>
 					<Switch checked={tasks.dictation.enabled} onCheckedChange={(enabled) => setTask('dictation', { enabled })} />
+				</SettingsRow>
+				<SettingsRow label={m.aiRepairTask()} description={m.aiRepairTaskInfo()}>
+					<Button variant="outline" size="sm" className="rounded-lg" onClick={() => onOpenPrompt('repair')}>
+						{m.aiEditPrompt()}
+					</Button>
+					<Switch checked={tasks.repair.enabled} onCheckedChange={(enabled) => setTask('repair', { enabled })} />
 				</SettingsRow>
 			</SettingsGroup>
 

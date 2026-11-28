@@ -46,7 +46,7 @@ interface SettingsPageProps {
 
 type SectionId = 'general' | 'transcription' | 'models' | 'ai' | 'tuning' | 'recording' | 'dictation' | 'phone' | 'api' | 'privacy' | 'advanced'
 
-type Subpage = 'auto-export' | 'ai-summary' | 'ai-dictation' | 'whisper-options' | 'audio-processing' | 'phone-pairing'
+type Subpage = 'auto-export' | 'ai-summary' | 'ai-dictation' | 'ai-repair' | 'whisper-options' | 'audio-processing' | 'phone-pairing'
 
 interface SettingsSection {
 	id: SectionId
@@ -91,6 +91,7 @@ export default function SettingsPage({ setVisible, scrollTo }: SettingsPageProps
 		'phone-pairing': { section: 'phone', title: m.pairAPhone() },
 		'ai-summary': { section: 'ai', title: m.aiSummaryTask() },
 		'ai-dictation': { section: 'ai', title: m.aiDictationTask() },
+		'ai-repair': { section: 'ai', title: m.aiRepairTask() },
 	}
 	const isSubpage = (value: string | undefined): value is Subpage => value !== undefined && value in subpages
 	const [activeSection, setActiveSection] = useState<SectionId>(
@@ -133,7 +134,7 @@ export default function SettingsPage({ setVisible, scrollTo }: SettingsPageProps
 		setActiveSection(subpages[page].section)
 		navigateInside(page)
 	}
-	const openPrompt = (task: AiTaskId) => openSubpage(task === 'summary' ? 'ai-summary' : 'ai-dictation')
+	const openPrompt = (task: AiTaskId) => openSubpage(task === 'summary' ? 'ai-summary' : task === 'repair' ? 'ai-repair' : 'ai-dictation')
 
 	return (
 		<div className="flex min-h-screen items-center justify-center p-6">
@@ -220,6 +221,7 @@ export default function SettingsPage({ setVisible, scrollTo }: SettingsPageProps
 							{subpage === 'auto-export' && <AutoExportSection vm={vm} />}
 							{subpage === 'ai-summary' && <AiPromptSection vm={vm} task="summary" />}
 							{subpage === 'ai-dictation' && <AiPromptSection vm={vm} task="dictation" />}
+							{subpage === 'ai-repair' && <AiPromptSection vm={vm} task="repair" />}
 							{!subpage && activeSection === 'general' && <GeneralSection vm={vm} />}
 
 							{!subpage && activeSection === 'transcription' && (

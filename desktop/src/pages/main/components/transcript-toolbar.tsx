@@ -1,10 +1,11 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { ChevronDown, Download, NotebookPen, Pencil, PilcrowLeft, PilcrowRight, Plus, Search, Settings2, Sparkles, X } from 'lucide-react'
+import { ChevronDown, Download, NotebookPen, Pencil, PilcrowLeft, PilcrowRight, Plus, Search, Settings2, Sparkles, SpellCheck, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { m } from '~/paraglide/messages.js'
 import { usePreferenceProvider } from '~/providers/preference'
 import { Button } from '~/components/ui/button'
 import ResummarizeDialog from '~/components/resummarize-dialog'
+import RepairReviewDialog from '~/components/repair-review-dialog'
 import { Popover, PopoverContent, PopoverTrigger } from '~/components/ui/popover'
 import { Spinner } from '~/components/ui/spinner'
 import { Switch } from '~/components/ui/switch'
@@ -104,15 +105,22 @@ function ViewOptions({ options }: { options: TranscriptViewOptions }) {
  * the view options, so the toolbar keeps its shape whether or not a summary exists.
  */
 function SummaryMenu({ job, tab, setTab }: { job: Job | null; tab: TranscriptTab; setTab: (tab: TranscriptTab) => void }) {
-	const { summaries } = useSession()
+	const { summaries, termRepair } = useSession()
 	const [open, setOpen] = useState(false)
 	const [promptOpen, setPromptOpen] = useState(false)
+	const [reviewOpen, setReviewOpen] = useState(false)
 
 	const summarizing = job ? Boolean(summaries.pending[job.id]) : false
 	const summaryError = job ? summaries.errors[job.id] : undefined
 	const hasSummary = Boolean(job?.summary)
 	const hasText = (job?.segments.length ?? 0) > 0
 	const canSummarize = summaries.enabled && hasText && job?.status !== 'running'
+
+	const repairing = job ? Boolean(termRepair.pending[job.id]) : false
+	const repairProgress = job ? termRepair.progress[job.id] : undefined
+	const repairReport = job ? termRepair.reports[job.id] : undefined
+	const offeredRepair = job?.repairedSegments
+	const canRepair = termRepair.enabled && hasText && job?.status !== 'running'
 	const actionLabel =
 		!canSummarize && hasSummary
 			? m.summaryTab()
@@ -124,8 +132,10 @@ function SummaryMenu({ job, tab, setTab }: { job: Job | null; tab: TranscriptTab
 						? m.regenerateSummary()
 						: m.summarizeTranscript()
 
-	// Nothing to offer: the feature is off in settings and this transcript has no summary either.
-	if (!canSummarize && !hasSummary) return null
+	// Nothing to offer: every AI task is off in settings and this transcript carries nothing from an
+	// earlier run either. A repair waiting for review counts, so turning the task off never hides an
+	// offer the user has not answered yet.
+	if (!canSummarize && !hasSummary && !canRepair && !offeredRepair) return null
 
 	function run(prompt?: string) {
 		setOpen(false)
@@ -193,11 +203,68 @@ function SummaryMenu({ job, tab, setTab }: { job: Job | null; tab: TranscriptTab
 							)}
 							{summaryError && <p className="px-2 pt-1 text-xs text-destructive">{m.summaryFailed()}</p>}
 						</div>
+
+						{(canRepair || offeredRepair) && (
+							<div className="space-y-0.5 border-t border-border pt-2">
+								{offeredRepair ? (
+									<>
+										<p className="px-2 pb-1 text-xs text-muted-foreground">
+											{repairReport
+												? m.repairProposed({ accepted: String(repairReport.accepted), rejected: String(repairReport.rejected) })
+												: m.repairWaiting()}
+										</p>
+										<button
+											type="button"
+											onClick={() => {
+												setOpen(false)
+												setReviewOpen(true)
+											}}
+											className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 py-2 text-start text-sm text-foreground transition-colors duration-150 hover:bg-muted/70">
+											<SpellCheck className="h-3.5 w-3.5 text-muted-foreground" />
+											{m.repairReview()}
+										</button>
+									</>
+								) : (
+									<button
+										type="button"
+										disabled={repairing}
+										onClick={() => {
+											setOpen(false)
+											if (job) void termRepair.repair(job)
+										}}
+										className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 py-2 text-start text-sm text-foreground transition-colors duration-150 hover:bg-muted/70 disabled:pointer-events-none disabled:opacity-50">
+										{repairing ? <Spinner className="h-3.5 w-3.5" /> : <SpellCheck className="h-3.5 w-3.5 text-muted-foreground" />}
+										{repairing && repairProgress && repairProgress.total > 1
+											? m.repairProgress({ done: String(repairProgress.done), total: String(repairProgress.total) })
+											: repairing
+												? m.repairLoading()
+												: m.repairTranscript()}
+									</button>
+								)}
+							</div>
+						)}
 					</div>
 				</PopoverContent>
 			</Popover>
 
 			<ResummarizeDialog open={promptOpen} onOpenChange={setPromptOpen} loading={summarizing} onSubmit={(prompt) => run(prompt)} />
+
+			{job && offeredRepair && (
+				<RepairReviewDialog
+					open={reviewOpen}
+					onOpenChange={setReviewOpen}
+					segments={job.segments}
+					repaired={offeredRepair}
+					onAccept={() => {
+						setReviewOpen(false)
+						termRepair.accept(job)
+					}}
+					onDiscard={() => {
+						setReviewOpen(false)
+						termRepair.discard(job)
+					}}
+				/>
+			)}
 		</>
 	)
 }

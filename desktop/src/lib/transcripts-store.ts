@@ -80,11 +80,31 @@ export interface TranscriptRecord {
 	summary?: string
 	/** Questions asked about this transcript and the model's answers, oldest first. */
 	thread?: AiThreadEntry[]
+	/**
+	 * A model's repair of the recognition errors in `segments`, kept *beside* the original.
+	 *
+	 * Never over it. Everything else AI does here produces something new, so a bad answer is a bad
+	 * answer; a repair edits the record of what was said, and a model that translated a line or
+	 * converted the script would otherwise destroy the only copy. The original stays the transcript
+	 * and this stays an opinion about it, so a user who dislikes the repair deletes a field rather
+	 * than restoring a backup.
+	 *
+	 * Same length as `segments`, same timestamps and speakers in the same order: the repair replaces
+	 * text line by line and only where `transcript-repair.ts` accepted the proposal.
+	 */
+	repairedSegments?: Segment[]
 }
 
 export interface AiThreadEntry {
 	question: string
 	answer: string
+}
+
+function parseSegments(value: unknown): Segment[] | undefined {
+	if (!Array.isArray(value)) return undefined
+	return value.filter(
+		(segment): segment is Segment => typeof segment === 'object' && segment !== null && typeof (segment as Segment).text === 'string',
+	)
 }
 
 function parseThread(value: unknown): AiThreadEntry[] | undefined {
@@ -399,6 +419,14 @@ export async function readTranscript(path: string): Promise<TranscriptRecord | n
 			reportFailure('skipping malformed transcript', path)
 			return null
 		}
+		// A record with no segment array is malformed, and loading it as an empty transcript would
+		// read on screen as "this recording said nothing" -- so it is refused here rather than
+		// softened. `repairedSegments` is the opposite case: its absence is the normal state.
+		const segments = parseSegments(parsed.segments)
+		if (!segments) {
+			reportFailure('skipping transcript without segments', path)
+			return null
+		}
 		return {
 			version: typeof parsed.version === 'number' ? parsed.version : TRANSCRIPT_VERSION,
 			name: parsed.name,
@@ -412,12 +440,11 @@ export async function readTranscript(path: string): Promise<TranscriptRecord | n
 			language: typeof parsed.language === 'string' ? parsed.language : undefined,
 			modelPath: typeof parsed.modelPath === 'string' ? parsed.modelPath : null,
 			audioFile: typeof parsed.audioFile === 'string' && parsed.audioFile ? basename(parsed.audioFile) : undefined,
-			segments: parsed.segments.filter(
-				(segment): segment is Segment => typeof segment === 'object' && segment !== null && typeof (segment as Segment).text === 'string',
-			),
+			segments,
 			speakerNames: parseSpeakerNames(parsed.speakerNames),
 			summary: typeof parsed.summary === 'string' ? parsed.summary : undefined,
 			thread: parseThread(parsed.thread),
+			repairedSegments: parseSegments(parsed.repairedSegments),
 		}
 	} catch (error) {
 		reportFailure('failed to read transcript', error, path)
@@ -480,6 +507,47 @@ export async function updateTranscriptThread(path: string, thread: AiThreadEntry
 		return true
 	} catch (error) {
 		reportFailure('failed to update transcript thread', error, path)
+		return false
+	}
+}
+
+/**
+ * Store a repair beside an already saved transcript, leaving `segments` untouched.
+ *
+ * An empty array clears the repair rather than storing one, so discarding it is the same write
+ * path as making it and never has to touch the original.
+ *
+ * @returns whether it was written.
+ */
+export async function updateTranscriptRepairedSegments(path: string, repairedSegments: Segment[]): Promise<boolean> {
+	try {
+		const record = await readTranscript(path)
+		if (!record) return false
+		await writeRecordAtomic(path, { ...record, repairedSegments: repairedSegments.length > 0 ? repairedSegments : undefined })
+		return true
+	} catch (error) {
+		reportFailure('failed to update the transcript repair', error, path)
+		return false
+	}
+}
+
+/**
+ * Accept a stored repair: its lines become the transcript and the proposal is gone.
+ *
+ * One record write, not a segment write followed by a clear, because the state in between is a
+ * transcript that is *both* repaired and still offering the repair -- which on a crash would read
+ * as a second repair waiting to be applied to text that already has it.
+ *
+ * @returns whether it was written. False when there was no repair to accept.
+ */
+export async function applyTranscriptRepair(path: string): Promise<boolean> {
+	try {
+		const record = await readTranscript(path)
+		if (!record?.repairedSegments?.length) return false
+		await writeRecordAtomic(path, { ...record, segments: record.repairedSegments, repairedSegments: undefined })
+		return true
+	} catch (error) {
+		reportFailure('failed to apply the transcript repair', error, path)
 		return false
 	}
 }
