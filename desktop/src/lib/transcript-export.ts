@@ -74,6 +74,52 @@ function frontMatter(options: TranscriptExportOptions) {
 	return ['---', ...lines.map(([key, value]) => `${key}: ${JSON.stringify(value)}`), '---'].join('\n')
 }
 
+/** How a prose export groups consecutive segments from one speaker. */
+export interface SpeakerTurnLimits {
+	/** Characters after which a turn is split, so one speaker's monologue stays paragraph-shaped. */
+	maxChars: number
+	/** Centiseconds of silence that start a new paragraph even within one speaker's turn. */
+	maxGap: number
+}
+
+/**
+ * 1500 characters is a paragraph both a reader and a retriever can use. 200 centiseconds is the
+ * shortest silence that reliably marks a thought a speaker finished rather than a pause mid-clause.
+ */
+export const DEFAULT_SPEAKER_TURN_LIMITS: SpeakerTurnLimits = { maxChars: 1500, maxGap: 200 }
+
+/**
+ * Group consecutive segments from one speaker into paragraphs.
+ *
+ * Whisper emits a segment every few seconds and every prose export wrote one paragraph per segment.
+ * A 784-line export of a single-speaker talk came out as 196 fragments, each with its own bolded
+ * header and none of them a whole thought: anything downstream chunking that file by structure had
+ * no structure to find, and chunking it by size cut mid-sentence.
+ *
+ * Three boundaries end a paragraph -- a different speaker, a silence longer than `maxGap`, and
+ * `maxChars`, which stops a monologue becoming one block too big to retrieve. The machine formats
+ * (`srt`, `vtt`, `json`, `csv`) keep per-segment granularity, which is what they exist for.
+ */
+export function mergeSpeakerTurns(segments: Segment[], limits: SpeakerTurnLimits = DEFAULT_SPEAKER_TURN_LIMITS): Segment[] {
+	const merged: Segment[] = []
+	for (const segment of segments) {
+		const text = segment.text.trim()
+		const open = merged[merged.length - 1]
+		const continues =
+			open !== undefined &&
+			open.speaker === segment.speaker &&
+			segment.start - open.stop <= limits.maxGap &&
+			open.text.length + 1 + text.length <= limits.maxChars
+		if (continues) {
+			open.stop = segment.stop
+			open.text = open.text ? `${open.text} ${text}` : text
+			continue
+		}
+		merged.push({ ...segment, text })
+	}
+	return merged
+}
+
 export function includesTranscript(content: TranscriptExportContent) {
 	return content !== 'summary'
 }
@@ -109,7 +155,7 @@ function sectioned(transcript: string, summary: string, options: TranscriptExpor
 }
 
 function serializeText(segments: Segment[], summary: string, options: TranscriptExportOptions) {
-	const transcript = segments
+	const transcript = mergeSpeakerTurns(segments)
 		.map((segment) => {
 			const metadata = segmentMetadata(segment, options)
 			return `${metadata ? `${metadata}\n` : ''}${segment.text.trim()}`
@@ -119,7 +165,7 @@ function serializeText(segments: Segment[], summary: string, options: Transcript
 }
 
 function serializeMarkdown(segments: Segment[], summary: string, options: TranscriptExportOptions) {
-	const transcript = segments
+	const transcript = mergeSpeakerTurns(segments)
 		.map((segment) => {
 			const metadata = segmentMetadata(segment, options)
 			return `${metadata ? `**${metadata}**\n\n` : ''}${segment.text.trim()}`
@@ -165,7 +211,7 @@ function serializeHtml(segments: Segment[], summary: string, options: Transcript
 	const palette = dark
 		? { background: '#181818', foreground: '#ececec', muted: '#a3a3a3', primary: '#60a5fa', border: '#303030' }
 		: { background: '#ffffff', foreground: '#1a1c1f', muted: '#6e6e6e', primary: '#2563eb', border: '#e6e6e6' }
-	const transcript = segments
+	const transcript = mergeSpeakerTurns(segments)
 		.map((segment) => {
 			const metadata = segmentMetadata(segment, options)
 			return `<article class="segment">${metadata ? `<div class="metadata">${escapeHtml(metadata)}</div>` : ''}<p>${htmlText(segment.text.trim())}</p></article>`
