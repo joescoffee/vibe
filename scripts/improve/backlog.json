@@ -196,6 +196,35 @@
       "needs_human": false,
       "routes_to": "refactoring.md",
       "detail": "`route.py --self-test` and `night.py --self-test` run only from `chore ci`'s `improve-selftest` task and from `gates.yml`'s weekly job, never from `scripts/improve/evaluate.py`, which is the gate a night must pass before it may commit. So a night that edits the loop's own picker is gated by seventeen checks that do not execute it: tonight's change to `route.py` passed 17/17 without a single one of them loading the file, and the self-test had to be run by hand. `evaluate.py --self-test` proves the three verdicts are reachable, which is a different claim. The fix is an eighteenth gate running `improve-selftest`, which also means the \"seventeen\" in CLAUDE.md, `evaluate.py`'s own docstring and `scripts/improve/README.md` all have to move together -- cheap, but it is a sweep rather than one line."
+    },
+    {
+      "id": "wire-fixture-gate-into-evaluator",
+      "title": "The transcript fixture gate runs in chore ci but not in the sixteen-gate evaluator",
+      "found": "nightly 2026-10-06, cycle 1",
+      "detail": "`chore transcript-fixtures` exists and `ci` calls it. `scripts/improve/evaluate.py` does not, so `chore gates` and the weekly workflow do not run it. Deliberately left out: PR #11 edits evaluate.py and a second edit would collide. Also fix the 'nine checks' description, which is wrong in chorefile:279 and evaluate.py:8 and has to move in both at once. Measured: `ci` expands to 15 commands, and it was already not nine before tonight.",
+      "class": "test-infrastructure",
+      "routes_to": "feature.md",
+      "needs_human": false,
+      "blocked_by": "PR #11 must land first; it holds evaluate.py"
+    },
+    {
+      "id": "fixture-at-sixteen",
+      "title": "No fixture pins the middle of the observed boilerplate range",
+      "found": "nightly 2026-10-06, cycle 1",
+      "detail": "The real positives measured 6, 16 and 19. The corpus has 6 and 19, so a regression that broke the measure only in the middle has no pin. One directory plus one row in expected.json.",
+      "class": "test-infrastructure",
+      "routes_to": "feature.md",
+      "needs_human": false
+    },
+    {
+      "id": "night-lock-blocks-its-own-next-cycle",
+      "title": "The nightly loop can run exactly one cycle, because the lock outlives its holder",
+      "found": "nightly 2026-10-06: cycle 2 refused with 'another run holds ... (pid 49788, 16 min ago)'",
+      "detail": "`take_lock` treats a lock as held for 8 hours by elapsed time. Every `night.py` invocation is a short-lived process that exits after printing, so by the next cycle the recorded pid is always dead and `begin` always refuses. Measured: `kill -0 49788` failed while the lock still read 16 minutes old. Only `report` releases it. The fix is to ask whether the holder is alive rather than how old the file is, keeping the 8h figure as a backstop for a recycled pid, plus the self-test case that was missing: begin, finish, begin across processes. The existing case takes the lock twice inside one live process, which correctly refuses and never exercises the real sequence. I wrote the fix tonight and reverted it: PR #11 holds night.py, and a second edit would collide for the same reason evaluate.py was excluded.",
+      "class": "test-infrastructure",
+      "routes_to": "bug-fix.md",
+      "needs_human": false,
+      "blocked_by": "PR #11 must land first; it holds night.py"
     }
   ]
 }

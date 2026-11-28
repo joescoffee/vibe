@@ -1,0 +1,81 @@
+{
+  "audioFile": "/fixtures/clean-standup.wav",
+  "createdAt": "2026-10-06T00:00:00.000Z",
+  "language": "zh",
+  "modelPath": "/fixtures/ggml-large-v3-turbo.bin",
+  "name": "clean-standup",
+  "segments": [
+    {
+      "start": 0,
+      "stop": 180,
+      "text": "好，我们开始今天的站会"
+    },
+    {
+      "start": 200,
+      "stop": 417,
+      "text": "先从后端这边"
+    },
+    {
+      "start": 437,
+      "stop": 691,
+      "text": "昨天把上传的那个接口改完了"
+    },
+    {
+      "start": 711,
+      "stop": 1002,
+      "text": "今天想把重试的逻辑补上"
+    },
+    {
+      "start": 1022,
+      "stop": 1350,
+      "text": "那个超时的问题还在吗"
+    },
+    {
+      "start": 1370,
+      "stop": 1735,
+      "text": "还在，不过频率低很多了"
+    },
+    {
+      "start": 1755,
+      "stop": 2157,
+      "text": "我这边前端的进度"
+    },
+    {
+      "start": 2177,
+      "stop": 2616,
+      "text": "设置页面已经可以存了"
+    },
+    {
+      "start": 2636,
+      "stop": 2852,
+      "text": "剩下的是多语言那部分"
+    },
+    {
+      "start": 2872,
+      "stop": 3125,
+      "text": "大概还要一天半"
+    },
+    {
+      "start": 3145,
+      "stop": 3435,
+      "text": "好，那有没有卡住的地方"
+    },
+    {
+      "start": 3455,
+      "stop": 3782,
+      "text": "暂时没有"
+    },
+    {
+      "start": 3802,
+      "stop": 4166,
+      "text": "那就这样，散会"
+    },
+    {
+      "start": 4186,
+      "stop": 4587,
+      "text": "辛苦了"
+    }
+  ],
+  "sourcePath": "/fixtures/clean-standup.wav",
+  "version": 1
+}

@@ -1,0 +1,76 @@
+{
+  "audioFile": "/fixtures/traditional-mention.wav",
+  "createdAt": "2026-10-06T00:00:00.000Z",
+  "language": "zh",
+  "modelPath": "/fixtures/ggml-large-v3-turbo.bin",
+  "name": "traditional-mention",
+  "segments": [
+    {
+      "start": 0,
+      "stop": 180,
+      "text": "這次改版的重點是訂閱流程"
+    },
+    {
+      "start": 200,
+      "stop": 417,
+      "text": "對，現在的步驟太多了"
+    },
+    {
+      "start": 437,
+      "stop": 691,
+      "text": "使用者要點四次才能完成"
+    },
+    {
+      "start": 711,
+      "stop": 1002,
+      "text": "我們想壓到兩次"
+    },
+    {
+      "start": 1022,
+      "stop": 1350,
+      "text": "金流那邊會不會有問題"
+    },
+    {
+      "start": 1370,
+      "stop": 1735,
+      "text": "應該不會，介面沒有變"
+    },
+    {
+      "start": 1755,
+      "stop": 2157,
+      "text": "那試算的頁面呢"
+    },
+    {
+      "start": 2177,
+      "stop": 2616,
+      "text": "試算還是放在原來的地方"
+    },
+    {
+      "start": 2636,
+      "stop": 2852,
+      "text": "好，我把流程圖畫出來給大家看"
+    },
+    {
+      "start": 2872,
+      "stop": 3125,
+      "text": "下週一之前可以嗎"
+    },
+    {
+      "start": 3145,
+      "stop": 3435,
+      "text": "可以，我排進去"
+    },
+    {
+      "start": 3455,
+      "stop": 3782,
+      "text": "那就這樣"
+    },
+    {
+      "start": 3802,
+      "stop": 4166,
+      "text": "謝謝大家"
+    }
+  ],
+  "sourcePath": "/fixtures/traditional-mention.wav",
+  "version": 1
+}

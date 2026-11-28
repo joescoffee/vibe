@@ -27,6 +27,7 @@ author's machine, 2026-10-04.
 Usage:
     transcript_quality.py <dir>...        # report every transcript, exit 1 on any hit
     transcript_quality.py --self-test     # prove the measure can fail, then exit
+    transcript_quality.py --check-fixtures <dir>   # pin the committed corpus, exit 1 on drift
 """
 
 from __future__ import annotations
@@ -86,7 +87,12 @@ def self_test() -> int:
     """
     cases = [
         ("clean speech", [{"text": t} for t in ("今天天氣不錯", "對啊", "那我們開始吧") * 5], 0),
-        ("one real mention", [{"text": "記得訂閱我們的頻道"}] + [{"text": "好的"}] * 12, 0),
+        # Simplified 订阅, and the expected value is 1 rather than 0. This case used to say
+        # traditional 訂閱, which `BOILERPLATE` does not list, so it measured 0 and asserted 0
+        # and proved nothing about either substring matching or a genuine mention. It was
+        # passing on a character-set accident. One mention is a run of one, two below the
+        # threshold, which is the actual claim worth holding.
+        ("one real mention", [{"text": "记得订阅我们的频道"}] + [{"text": "好的"}] * 12, 1),
         ("a loop", [{"text": "好的"}] * 5 + [{"text": "请不吝点赞 订阅 转发"}] * 8 + [{"text": "好的"}] * 3, 8),
     ]
     failures = 0
@@ -107,16 +113,74 @@ def self_test() -> int:
     return 1 if failures else 0
 
 
+def check_fixtures(root: str) -> int:
+    """Compare every fixture under `root` against `expected.json`, exactly.
+
+    Not a sweep. A sweep exits 1 the moment it finds a positive, and a corpus that
+    must contain positives to be worth anything would therefore always fail. So this
+    pins the measured numbers per fixture instead of the threshold's verdict. Moving
+    MAX_CONSECUTIVE leaves every number here untouched, while changing what the measure
+    counts moves one and names it.
+    """
+    registry_path = os.path.join(root, "expected.json")
+    try:
+        with open(registry_path, encoding="utf-8") as handle:
+            expected = json.load(handle)
+    except (OSError, json.JSONDecodeError) as exc:
+        print(f"BLOCKED  {registry_path} -- unreadable ({exc})", file=sys.stderr)
+        return 2
+    if not isinstance(expected, dict):
+        print(f"BLOCKED  {registry_path} -- expected an object keyed by fixture name", file=sys.stderr)
+        return 2
+
+    found = {os.path.basename(os.path.dirname(path)): path
+             for path in sorted(glob.glob(os.path.join(root, "*", "transcript.vibe.json")))}
+    if not expected and not found:
+        # Same rule as the sweep. An empty corpus and a passing corpus must not read alike.
+        print(f"BLOCKED  no fixtures and no expectations under {root}", file=sys.stderr)
+        return 2
+
+    problems = []
+    for name in sorted(set(expected) - set(found)):
+        problems.append(f"FAIL     {name} -- in expected.json, no {name}/transcript.vibe.json on disk")
+    for name in sorted(set(found) - set(expected)):
+        problems.append(f"FAIL     {name} -- on disk, no entry in expected.json")
+
+    for name in sorted(set(expected) & set(found)):
+        result = measure(found[name])
+        if result is None:
+            # Silently skipping this would let a fixture truncated below MIN_SEGMENTS
+            # keep its row in the table while measuring nothing.
+            problems.append(f"FAIL     {name} -- not judged, so nothing was measured "
+                            f"(unreadable, or fewer than {MIN_SEGMENTS} segments)")
+            continue
+        got = {"longest_run": result[0], "segments": result[1]}
+        for field, value in got.items():
+            if value != expected[name].get(field):
+                problems.append(f"FAIL     {name} -- {field} is {value}, "
+                                f"expected.json says {expected[name].get(field)}")
+
+    for line in problems:
+        print(line)
+    print(f"checked {len(found)} fixtures against {len(expected)} expectations; "
+          f"{len(problems)} problem{'' if len(problems) == 1 else 's'}")
+    return 1 if problems else 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("roots", nargs="*", help="directories holding project folders")
     parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--check-fixtures", metavar="DIR",
+                        help="pin the committed corpus under DIR against its expected.json")
     args = parser.parse_args()
 
     if args.self_test:
         return self_test()
+    if args.check_fixtures:
+        return check_fixtures(args.check_fixtures)
     if not args.roots:
-        parser.error("give at least one directory, or --self-test")
+        parser.error("give at least one directory, --check-fixtures DIR, or --self-test")
 
     records = [p for root in args.roots
                for p in sorted(glob.glob(os.path.join(os.path.expanduser(root), "*", "transcript.vibe.json")))]

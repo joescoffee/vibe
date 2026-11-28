@@ -1,0 +1,27 @@
+{
+  "clean-standup": {
+    "longest_run": 0,
+    "segments": 14,
+    "why": "Ordinary standup, no boilerplate token anywhere. The floor of the negative population."
+  },
+  "traditional-mention": {
+    "longest_run": 0,
+    "segments": 13,
+    "why": "Says 訂閱 in traditional characters; BOILERPLATE lists only the simplified 订阅, so this measures 0. Adding the traditional form to BOILERPLATE moves this number, which is the point of pinning it."
+  },
+  "single-genuine-mention": {
+    "longest_run": 1,
+    "segments": 14,
+    "why": "One genuine 订阅 in real speech about conversion rate. This is the false positive a share-based measure produces; the run measure puts it at 1, two below MAX_CONSECUTIVE."
+  },
+  "short-loop": {
+    "longest_run": 6,
+    "segments": 15,
+    "why": "Six identical loop segments, matching the smallest positive observed on the author's machine."
+  },
+  "long-loop": {
+    "longest_run": 19,
+    "segments": 26,
+    "why": "Nineteen consecutive boilerplate segments drifting across three token families, matching the largest positive observed. No two adjacent texts are equal, so a repeated-line measure would under-count where the token run does not."
+  }
+}
