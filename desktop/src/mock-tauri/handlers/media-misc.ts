@@ -16,7 +16,8 @@ const MOCK_AUDIO_DEVICES: MockAudioDevice[] = [
 	{ isDefault: true, isInput: false, id: 'mock-out', name: 'Mock Speakers' },
 ]
 
-const RECORD_FINISH_DELAY_MS = 200
+const CONVERT_PROGRESS_TICK_MS = 120
+const CONVERT_PROGRESS_STEP = 10
 const RECORD_LEVEL_TICK_MS = 100
 const YTDLP_TICKS = 20
 const YTDLP_TICK_MS = 100
@@ -80,10 +81,19 @@ export const mediaMiscHandlers: CommandHandlerMap = {
 		const unsub = onMockEvent('stop_record', () => {
 			unsub()
 			window.clearInterval(levelTimer)
-			setTimeout(() => {
-				virtualFs.set(path, null)
-				emitMockEvent('record_finish', { path, name: basename(path) })
-			}, RECORD_FINISH_DELAY_MS)
+			// Stand in for `ffmpeg -progress`, so the conversion bar is reachable in dev-web.
+			// The real side reports nothing until the merge finishes, which is why the first
+			// tick is one interval in rather than immediate.
+			let percent = 0
+			const convertTimer = window.setInterval(() => {
+				percent = Math.min(100, percent + CONVERT_PROGRESS_STEP)
+				emitMockEvent('convert_progress', percent)
+				if (percent >= 100) {
+					window.clearInterval(convertTimer)
+					virtualFs.set(path, null)
+					emitMockEvent('record_finish', { path, name: basename(path) })
+				}
+			}, CONVERT_PROGRESS_TICK_MS)
 		})
 		// Resolve immediately, like the real command which spawns a background thread.
 		return undefined

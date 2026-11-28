@@ -7,10 +7,12 @@ import { m } from '~/paraglide/messages.js'
 import AudioDeviceInput from '~/components/audio-device-input'
 import { Button } from '~/components/ui/button'
 import { Input } from '~/components/ui/input'
+import { Progress } from '~/components/ui/progress'
 import { Spinner } from '~/components/ui/spinner'
 import { Tooltip, TooltipContent, TooltipTrigger } from '~/components/ui/tooltip'
 import { cn } from '~/lib/style'
 import { parseMediaLinks } from '~/lib/ytdlp'
+import { formatConvertProgress } from '~/pages/home/hooks/use-recording'
 import { useSession, type IdlePanel } from '../session'
 import QuietRow from './quiet-row'
 
@@ -109,6 +111,20 @@ function RecordPanel() {
 		// The recording hook loads audio devices for this tab only.
 		preference.setHomeTab('record')
 	}, [])
+
+	// Checked before `isRecording`, which stays true until `record_finish` lands: the stop press
+	// only emits an event, and the merge plus loudnorm that follow can run for minutes. Leaving
+	// the timer and the stop button up through that is what made a working stop look like a hang.
+	if (recording.isConverting) {
+		return (
+			<div className="flex flex-col items-center gap-3 py-2.5">
+				<Progress value={recording.convertProgress ?? 0} className="progress-aurora h-1.5 w-56 bg-muted" />
+				<span className="font-mono text-sm tabular-nums text-muted-foreground">
+					{formatConvertProgress(recording.convertProgress)}
+				</span>
+			</div>
+		)
+	}
 
 	if (recording.isRecording) {
 		return (

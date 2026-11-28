@@ -258,7 +258,17 @@ pub async fn start_record(app_handle: AppHandle, devices: Vec<AudioDevice>, reco
         let normalized = crate::cmd::files::available_path(&temp_dir, &recording_stem, "wav");
         let loudness = crate::cmd::config::normalize_loudness(&app_handle_clone)
             .then(|| crate::ffmpeg::LOUDNORM_ARGS.map(str::to_string).to_vec());
-        let output = match crate::ffmpeg::normalize(dst.clone(), normalized.clone(), loudness) {
+        // Percentage of the conversion, so the UI can show a bar instead of leaving the
+        // recording panel up with its timer still running. A 20 h capture merged down to a
+        // 2 GB wav spends minutes in loudnorm, and until this event existed that was
+        // indistinguishable from a stop that had hung.
+        let progress_handle = app_handle_clone.clone();
+        let output = match crate::ffmpeg::normalize_with_progress(dst.clone(), normalized.clone(), loudness, move |percent| {
+            progress_handle
+                .emit("convert_progress", percent)
+                .map_err(|e| eyre!("{e:?}"))
+                .log_error();
+        }) {
             Ok(()) if normalized.is_file() => normalized,
             result => {
                 std::fs::remove_file(&normalized).ok();

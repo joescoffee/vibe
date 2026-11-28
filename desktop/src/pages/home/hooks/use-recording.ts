@@ -1,4 +1,4 @@
-import { emit } from '@tauri-apps/api/event'
+import { emit, listen } from '@tauri-apps/api/event'
 import { invoke } from '@tauri-apps/api/core'
 import { type SetStateAction, useContext, useEffect, useState } from 'react'
 import type { AudioDevice } from '~/lib/audio'
@@ -12,6 +12,28 @@ import { isHotkeyRecordingActive, setNormalRecordingActive } from '~/lib/recordi
 import { ErrorModalContext } from '~/providers/error-modal'
 import { usePreferenceProvider } from '~/providers/preference'
 
+/**
+ * Folds one `convert_progress` payload into the displayed percentage.
+ *
+ * Monotonic on purpose. The Rust side already only emits a rising percentage, but a
+ * second recording's first event would otherwise drag a finished bar backwards, and
+ * ffmpeg's clock can report a hair over the probed duration on the final block.
+ */
+export function nextConvertProgress(current: number | null, payload: number): number {
+	if (!Number.isFinite(payload)) return current ?? 0
+	const percent = Math.min(100, Math.max(0, Math.ceil(payload)))
+	return current === null ? percent : Math.max(current, percent)
+}
+
+/**
+ * Label beside the bar. `null` means the duration was never readable, and it has to look
+ * different from `0`: a literal "0%" next to a bar at the far left reads as a stall, which
+ * is the exact misreading this whole indicator exists to remove.
+ */
+export function formatConvertProgress(value: number | null): string {
+	return value === null ? '—' : `${value}%`
+}
+
 export function useRecording(onBeforeStart: () => void) {
 	const preference = usePreferenceProvider()
 	const { setState: setErrorModal } = useContext(ErrorModalContext)
@@ -22,6 +44,30 @@ export function useRecording(onBeforeStart: () => void) {
 	const [outputDevice, setOutputDevice] = useState<AudioDevice | null>(null)
 	const [isRecording, setIsRecording] = useState(false)
 	const [recordingName, setRecordingName] = useState('')
+	/** True from the stop press until `record_finish`/`record_error`: merge, then loudnorm. */
+	const [isConverting, setIsConverting] = useState(false)
+	/** 0-100, or null while the input duration is unknown. Null renders as a dash, never as 0. */
+	const [convertProgress, setConvertProgress] = useState<number | null>(null)
+
+	useEffect(() => {
+		const unlistenProgress = listen<number>('convert_progress', ({ payload }) => {
+			setConvertProgress((current) => nextConvertProgress(current, payload))
+		})
+		// Both terminal events clear the panel: `record_finish` on success, `record_error` on a
+		// capture that produced nothing. Without the error case the bar would stay up forever on
+		// the one path where the user most needs the controls back.
+		const clear = () => {
+			setIsConverting(false)
+			setConvertProgress(null)
+		}
+		const unlistenFinish = listen('record_finish', clear)
+		const unlistenError = listen('record_error', clear)
+		return () => {
+			unlistenProgress.then((fn) => fn())
+			unlistenFinish.then((fn) => fn())
+			unlistenError.then((fn) => fn())
+		}
+	}, [])
 
 	function setInputDeviceAndSave(value: SetStateAction<AudioDevice | null>) {
 		const device = typeof value === 'function' ? value(inputDevice) : value
@@ -86,10 +132,15 @@ export function useRecording(onBeforeStart: () => void) {
 	}
 
 	async function stopRecord() {
+		// Set before the emit, not on the first progress event: the merge runs before loudnorm
+		// does, so there is a stretch with no percentage yet. The panel shows a dash over that.
+		setIsConverting(true)
+		setConvertProgress(null)
 		try {
 			await emit('stop_record')
 		} catch (error) {
 			setIsRecording(false)
+			setIsConverting(false)
 			console.error('stopRecord error: ', error)
 			setErrorModal?.({ log: String(error), open: true })
 		} finally {
@@ -108,6 +159,9 @@ export function useRecording(onBeforeStart: () => void) {
 		outputDevice,
 		isRecording,
 		setIsRecording,
+		isConverting,
+		setIsConverting,
+		convertProgress,
 		recordingName,
 		setRecordingName,
 		setInputDevice: setInputDeviceAndSave,

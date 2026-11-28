@@ -2,7 +2,7 @@ use chrono::Local;
 use eyre::{bail, ContextCompat, Result};
 use rand::distr::Alphanumeric;
 use rand::Rng;
-use std::io::Read;
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use which::which;
@@ -30,7 +30,7 @@ const CREATE_NO_WINDOW: u32 = 0x08000000;
 
 /// EBU R128 loudness normalization, matching the filter the settings UI advertises
 /// (`sections/audio-processing.tsx`). Constant args only -- never user input, so it is safe
-/// to splice into the option position that `normalize`'s doc comment warns about.
+/// to splice into the option position that `normalize_with_progress`'s doc comment warns about.
 ///
 /// Known floor: loudnorm gates at -70 LUFS. Below that it measures the input as `-inf`
 /// and applies no gain at all, so this rescues a quiet capture but not a dead one.
@@ -79,7 +79,60 @@ pub fn find_ffmpeg_path() -> Option<PathBuf> {
     None
 }
 
-/// Re-encode `input` to 16 kHz mono PCM at `output`.
+/// Audio duration of `input` in seconds, from ffmpeg's own header dump.
+///
+/// `None` when ffmpeg is missing, prints no parseable `Duration:` line, or the container
+/// reports `N/A`. Callers must treat that as "unknown" and report no progress at all --
+/// a `0.0` here would render as a bar pinned at zero, which reads as a hang.
+pub fn duration_secs(input: &Path) -> Option<f64> {
+    let ffmpeg_path = find_ffmpeg_path()?;
+    let mut cmd = Command::new(ffmpeg_path);
+    cmd.args(["-hide_banner", "-i", input.to_str()?])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+
+    // Given no output file ffmpeg exits non-zero, but only after printing the header we want,
+    // so the status is deliberately ignored here.
+    let probe = cmd.output().ok()?;
+    parse_duration(&String::from_utf8_lossy(&probe.stderr))
+}
+
+/// Pulls `Duration: HH:MM:SS.ss` out of ffmpeg's stderr banner.
+fn parse_duration(stderr: &str) -> Option<f64> {
+    let field = stderr.lines().find_map(|line| line.trim().strip_prefix("Duration:"))?;
+    parse_clock(field.split(',').next()?.trim())
+}
+
+/// `HH:MM:SS.ss` to seconds. `None` for `N/A`, for extra fields, and for anything unparseable.
+fn parse_clock(clock: &str) -> Option<f64> {
+    let mut parts = clock.split(':');
+    let hours: f64 = parts.next()?.trim().parse().ok()?;
+    let minutes: f64 = parts.next()?.trim().parse().ok()?;
+    let seconds: f64 = parts.next()?.trim().parse().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some(hours * 3600.0 + minutes * 60.0 + seconds)
+}
+
+/// Seconds of audio written so far, from one `-progress` line. `None` for every other key.
+///
+/// ffmpeg emits `out_time_us` and, for older consumers, `out_time_ms` -- and that second key
+/// carries **microseconds** too despite its name, measured on the bundled ffmpeg 8.0 where an
+/// 8 s input reports `out_time_us=8000000` and `out_time_ms=8000000`. Hence one divisor.
+fn progress_seconds(line: &str) -> Option<f64> {
+    let (key, value) = line.split_once('=')?;
+    match key.trim() {
+        "out_time_us" | "out_time_ms" => Some(value.trim().parse::<f64>().ok()? / 1_000_000.0),
+        _ => None,
+    }
+}
+
+/// Re-encode `input` to 16 kHz mono PCM at `output`, reporting completion as 0-100.
 ///
 /// `additional_ffmpeg_args` lands in an **option position**, between the codec flags and
 /// the output path. ffmpeg has no `--` end-of-options separator, so there is no way to
@@ -88,12 +141,34 @@ pub fn find_ffmpeg_path() -> Option<PathBuf> {
 /// wiring this to `FfmpegOptions::custom_command` — which the settings UI already
 /// collects into `transcription.ffmpegOptions` — the value needs an explicit allowlist,
 /// not a split on whitespace.
-pub fn normalize(input: PathBuf, output: PathBuf, additional_ffmpeg_args: Option<Vec<String>>) -> Result<()> {
+///
+/// The percentage comes from ffmpeg's own clock via `-progress pipe:1`, not from the output
+/// file's size: `loudnorm` makes size a poor proxy, and the size is unknown until the end
+/// anyway. `on_progress` fires only while the input duration is known (see `duration_secs`)
+/// and only when the percentage rises, so the bar never jumps backwards and each of the two
+/// equivalent `out_time_*` keys in a single progress block reports just once. Pass `|_| {}`
+/// for a conversion nobody is watching.
+pub fn normalize_with_progress(
+    input: PathBuf,
+    output: PathBuf,
+    additional_ffmpeg_args: Option<Vec<String>>,
+    mut on_progress: impl FnMut(f64),
+) -> Result<()> {
     let ffmpeg_path = find_ffmpeg_path().context("ffmpeg not found")?;
     tracing::debug!("ffmpeg path is {}", ffmpeg_path.display());
 
+    let total = duration_secs(&input).filter(|seconds| *seconds > 0.0);
+    if total.is_none() {
+        tracing::debug!("no usable duration for {}; converting without progress", input.display());
+    }
+
     let mut cmd = Command::new(ffmpeg_path);
-    let cmd = cmd.stderr(Stdio::piped()).args([
+    // `-progress` and `-nostats` are global options and sit ahead of `-i`, so the option slot
+    // that `additional_ffmpeg_args` lands in stays exactly where the doc comment above says.
+    let cmd = cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).args([
+        "-progress",
+        "pipe:1",
+        "-nostats",
         "-i",
         input.to_str().context("tostr")?,
         "-ar",
@@ -116,6 +191,24 @@ pub fn normalize(input: PathBuf, output: PathBuf, additional_ffmpeg_args: Option
     let cmd = cmd.creation_flags(CREATE_NO_WINDOW);
 
     let mut pid = cmd.spawn()?;
+
+    // Drained before `wait`, or ffmpeg blocks as soon as the stdout pipe fills. stderr stays
+    // undrained until after the wait, as it always has here; that is safe only because
+    // `-loglevel error` keeps it to a few lines, so raising the log level needs a second reader.
+    if let (Some(total), Some(stdout)) = (total, pid.stdout.take()) {
+        let mut reported = 0.0_f64;
+        for line in BufReader::new(stdout).lines() {
+            let Ok(line) = line else { break };
+            if let Some(done) = progress_seconds(line.trim()) {
+                let percent = (done / total * 100.0).clamp(0.0, 100.0);
+                if percent > reported {
+                    reported = percent;
+                    on_progress(percent);
+                }
+            }
+        }
+    }
+
     if !pid.wait()?.success() {
         let mut stderr_output = String::new();
         if let Some(ref mut stderr) = pid.stderr {
@@ -315,7 +408,7 @@ pub fn merge_wav_files(a: PathBuf, b: PathBuf, dst: PathBuf) -> Result<()> {
         "-filter_complex",
         // amix averages by default, which costs 6 dB on a two-input mix, and `-ac 2` used to
         // add another 3 dB of mono->stereo rematrix on top -- 9 dB thrown away on every
-        // recording that had system audio selected. Sum instead, and let normalize() do the
+        // recording that had system audio selected. Sum instead, and let normalize_with_progress() do the
         // single downmix to mono rather than producing stereo here just to collapse it later.
         // Summing can clip when the mic and the meeting are both loud, so cap the peaks.
         "amix=inputs=2:duration=longest:dropout_transition=0:normalize=0,alimiter=limit=0.97",
@@ -465,5 +558,136 @@ mod real_file_probe {
         };
         let found = speech_start_secs(Path::new(&path));
         println!("VIBE_PROBE_RESULT {found:?}");
+    }
+}
+
+#[cfg(test)]
+mod progress_tests {
+    use super::*;
+
+    /// Verbatim from the bundled ffmpeg 8.0 for an 8 s input, captured 2026-11-24. Both
+    /// `out_time_us` and `out_time_ms` read 8000000, which is what pins the shared divisor.
+    const PROGRESS_BLOCK: &str = "bitrate= 256.1kbits/s\n\
+         total_size=256078\n\
+         out_time_us=8000000\n\
+         out_time_ms=8000000\n\
+         out_time=00:00:08.000000\n\
+         dup_frames=0\n\
+         drop_frames=0\n\
+         speed=23.3x\n\
+         progress=end";
+
+    #[test]
+    fn both_out_time_keys_are_microseconds() {
+        assert_eq!(progress_seconds("out_time_us=8000000"), Some(8.0));
+        assert_eq!(
+            progress_seconds("out_time_ms=8000000"),
+            Some(8.0),
+            "ffmpeg's out_time_ms carries microseconds despite the name"
+        );
+    }
+
+    #[test]
+    fn every_other_progress_key_is_ignored() {
+        for line in PROGRESS_BLOCK.lines() {
+            let parsed = progress_seconds(line);
+            let expected = line.starts_with("out_time_us=") || line.starts_with("out_time_ms=");
+            assert_eq!(
+                parsed.is_some(),
+                expected,
+                "{line:?} parsed as {parsed:?}, which is the wrong verdict"
+            );
+        }
+    }
+
+    #[test]
+    fn the_clock_shaped_out_time_is_not_read_as_a_number() {
+        // `out_time=00:00:08.000000` shares a prefix with the two keys above. What rejects it
+        // is the f64 parse rather than the match arms: measured 2026-11-24, Rust answers
+        // `"00:00:08.000000".parse::<f64>()` with `Err(ParseFloatError)` instead of taking the
+        // leading `00` the way C's `atof` would. Loosening the match to `starts_with("out_time")`
+        // therefore changes no behaviour on real ffmpeg output -- a mutation to exactly that
+        // left all seven tests green -- so the explicit arms are for the reader, not a guard.
+        // This case pins the verdict, so a more forgiving parser or a renamed ffmpeg key fails
+        // here rather than silently pegging the bar at zero.
+        assert_eq!(progress_seconds("out_time=00:00:08.000000"), None);
+    }
+
+    #[test]
+    fn a_clock_becomes_seconds() {
+        assert_eq!(parse_clock("00:00:08.00"), Some(8.0));
+        assert_eq!(parse_clock("02:08:48.20"), Some(7728.2));
+    }
+
+    #[test]
+    fn an_unusable_clock_is_none_rather_than_zero() {
+        // Each of these would otherwise land as 0.0 and render as a bar stuck at the start,
+        // which is the one failure mode the null-means-unknown contract exists to avoid.
+        assert_eq!(parse_clock("N/A"), None);
+        assert_eq!(parse_clock(""), None);
+        assert_eq!(parse_clock("08.00"), None, "no hour or minute field");
+        assert_eq!(parse_clock("1:2"), None, "two fields is not a clock");
+        assert_eq!(parse_clock("1:2:3:4"), None, "four fields is not a clock");
+    }
+
+    #[test]
+    fn the_duration_comes_out_of_a_real_banner() {
+        let banner = "Input #0, wav, from '/tmp/x.wav':\n  \
+             Duration: 00:00:08.00, bitrate: 768 kb/s\n  \
+             Stream #0:0: Audio: pcm_s16le, 48000 Hz, mono, s16, 768 kb/s";
+        assert_eq!(parse_duration(banner), Some(8.0));
+    }
+
+    #[test]
+    fn a_banner_without_a_usable_duration_is_none() {
+        assert_eq!(parse_duration("Duration: N/A, bitrate: N/A"), None);
+        assert_eq!(parse_duration("Input #0, wav, from '/tmp/x.wav':"), None);
+        assert_eq!(parse_duration(""), None);
+    }
+}
+
+#[cfg(test)]
+mod real_conversion_probe {
+    use super::*;
+
+    /// Drives the whole conversion path against a real file: the ffmpeg spawn, the
+    /// `-progress pipe:1` stdout drain, the parsers, and the monotonic percentage.
+    ///
+    /// Ignored by default because it shells out to ffmpeg. Point VIBE_PROBE_FILE at any
+    /// audio file and run with `--ignored --nocapture`. The parser unit tests above cover
+    /// the line formats; this is the only thing that proves ffmpeg still emits them when
+    /// invoked with exactly these arguments.
+    #[test]
+    #[ignore]
+    fn progress_rises_to_100_on_a_real_file() {
+        let Ok(path) = std::env::var("VIBE_PROBE_FILE") else {
+            panic!("set VIBE_PROBE_FILE");
+        };
+        let input = PathBuf::from(&path);
+        let output = std::env::temp_dir().join(format!("vibe-progress-probe-{}.wav", random_string(8)));
+
+        let mut seen: Vec<f64> = Vec::new();
+        normalize_with_progress(input, output.clone(), None, |percent| seen.push(percent)).expect("conversion failed");
+
+        println!("VIBE_PROGRESS_SAMPLES {} -> {:?}", seen.len(), seen);
+        std::fs::remove_file(&output).ok();
+
+        // Two samples minimum, or the rising check below is vacuously true: ffmpeg writes a
+        // progress block roughly every half second of wall time, so anything it converts in
+        // one go reports a lone 100.0 and proves nothing about the bar moving. Measured
+        // 2026-11-24: 180 s of sine normalised at ~700x realtime and yielded exactly one
+        // sample, which is why a short probe file has to fail here rather than pass.
+        assert!(
+            seen.len() >= 2,
+            "only {} sample(s) ({seen:?}); VIBE_PROBE_FILE converts too fast to show a bar -- use a longer file",
+            seen.len()
+        );
+        assert!(
+            seen.windows(2).all(|pair| pair[1] > pair[0]),
+            "progress was not strictly rising: {seen:?}"
+        );
+        let last = *seen.last().expect("checked non-empty");
+        assert!(last > 99.0, "progress stopped short at {last}");
+        assert!(last <= 100.0, "progress overran at {last}");
     }
 }
