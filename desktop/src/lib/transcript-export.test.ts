@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { serializeTranscriptExport, type TranscriptExportOptions } from './transcript-export'
+import { mergeSpeakerTurns, serializeTranscriptExport, type TranscriptExportOptions } from './transcript-export'
 import type { Segment } from './transcript'
 
 const segments: Segment[] = [
@@ -19,6 +19,99 @@ const options: TranscriptExportOptions = {
 function serialize(format: Parameters<typeof serializeTranscriptExport>[0], overrides: Partial<TranscriptExportOptions> = {}, summary = 'A short summary.') {
 	return serializeTranscriptExport(format, segments, summary, { ...options, ...overrides })
 }
+
+describe('mergeSpeakerTurns', () => {
+	// Timings are centiseconds. 100 = one second.
+	const turn = (start: number, stop: number, speaker: number | undefined, text: string) => ({ start, stop, speaker, text })
+
+	it('joins what one speaker said without a break into a single paragraph', () => {
+		const merged = mergeSpeakerTurns([turn(0, 100, 0, 'We looked at the moat'), turn(100, 220, 0, 'and it was wider than we thought.')])
+		expect(merged).toHaveLength(1)
+		expect(merged[0]).toEqual({ start: 0, stop: 220, speaker: 0, text: 'We looked at the moat and it was wider than we thought.' })
+	})
+
+	it('starts a new paragraph when the speaker changes', () => {
+		const merged = mergeSpeakerTurns([turn(0, 100, 0, 'Why Coca-Cola?'), turn(100, 220, 1, 'Pricing power.')])
+		expect(merged.map((s) => s.text)).toEqual(['Why Coca-Cola?', 'Pricing power.'])
+		expect(merged.map((s) => s.speaker)).toEqual([0, 1])
+	})
+
+	it('starts a new paragraph after a silence, even within one speaker', () => {
+		// Three seconds of nothing is a boundary the speaker themselves put there. Merging across
+		// it would glue the end of one answer to the start of the next.
+		const merged = mergeSpeakerTurns([turn(0, 100, 0, 'First answer.'), turn(400, 500, 0, 'Second answer.')])
+		expect(merged).toHaveLength(2)
+	})
+
+	it('splits a monologue that runs past the character limit', () => {
+		// Otherwise a two-hour lecture by one speaker becomes one chunk, which is the opposite
+		// failure from the one this function fixes: too big to retrieve usefully.
+		const long = Array.from({ length: 40 }, (_, i) => turn(i * 100, i * 100 + 100, 0, 'x'.repeat(100)))
+		const merged = mergeSpeakerTurns(long, { maxChars: 500, maxGap: 200 })
+		expect(merged.length).toBeGreaterThan(1)
+		expect(Math.max(...merged.map((s) => s.text.length))).toBeLessThanOrEqual(500)
+	})
+
+	it('keeps the span of what it merged', () => {
+		const merged = mergeSpeakerTurns([turn(125, 350, 0, 'a'), turn(350, 725, 0, 'b'), turn(725, 900, 0, 'c')])
+		expect(merged[0].start).toBe(125)
+		expect(merged[0].stop).toBe(900)
+	})
+
+	it('merges segments that carry no speaker at all', () => {
+		// Diarization off is the common case, and it is the case that produced 196 one-line
+		// paragraphs in a 784-line export.
+		const merged = mergeSpeakerTurns([turn(0, 100, undefined, 'one'), turn(100, 200, undefined, 'two')])
+		expect(merged).toHaveLength(1)
+		expect(merged[0].text).toBe('one two')
+	})
+
+	it('trims each piece and joins with exactly one space', () => {
+		const merged = mergeSpeakerTurns([turn(0, 100, 0, '  padded  '), turn(100, 200, 0, '  text  ')])
+		expect(merged[0].text).toBe('padded text')
+	})
+
+	it('returns nothing for nothing', () => {
+		expect(mergeSpeakerTurns([])).toEqual([])
+	})
+})
+
+describe('the prose formats group a speaker turn, the machine formats do not', () => {
+	// The existing cases above use two different speakers, so merging cannot change them: without
+	// this block the wiring is untested and the formatter passes its own tests while every export
+	// still comes out one fragment per segment.
+	const sameSpeaker: Segment[] = [
+		{ start: 0, stop: 100, speaker: 0, text: 'We looked at the moat' },
+		{ start: 100, stop: 220, speaker: 0, text: 'and it was wider than we thought.' },
+	]
+	const render = (format: Parameters<typeof serializeTranscriptExport>[0]) =>
+		serializeTranscriptExport(format, sameSpeaker, '', { ...options, content: 'transcript' })
+
+	it('plain text makes one paragraph', () => {
+		expect(render('normal')).toBe('00:00.000 --> 00:02.200 · Speaker 1\nWe looked at the moat and it was wider than we thought.')
+	})
+
+	it('markdown makes one paragraph', () => {
+		expect(render('md')).toContain('We looked at the moat and it was wider than we thought.')
+		expect(render('md').match(/\*\*00:/g)).toHaveLength(1)
+	})
+
+	it('html makes one article', () => {
+		expect(render('html').match(/<article class="segment">/g)).toHaveLength(1)
+	})
+
+	it('srt keeps both cues', () => {
+		expect(render('srt').match(/-->/g)).toHaveLength(2)
+	})
+
+	it('json keeps both rows', () => {
+		expect(JSON.parse(render('json')).transcript).toHaveLength(2)
+	})
+
+	it('csv keeps both rows', () => {
+		expect(render('csv').trim().split('\n')).toHaveLength(3)
+	})
+})
 
 describe('provenance', () => {
 	const provenance = {
