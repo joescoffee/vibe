@@ -17,6 +17,68 @@ use crate::ffmpeg::{get_local_time, random_string};
 
 type WavWriterHandle = Arc<Mutex<Option<hound::WavWriter<BufWriter<File>>>>>;
 
+/// How far the audio captured may fall behind the wall clock before it is reported.
+///
+/// Not zero: ffmpeg's merge and the first buffer both cost a little, and a message on every
+/// recording is a message nobody reads. A minute is well below the smallest real gap seen
+/// (2 h 29 m awake but not recording on 2026-11-18) and well above the noise.
+const CAPTURE_GAP_TOLERANCE_SECS: f64 = 60.0;
+
+/// The missing time worth telling the user about, or `None` when a capture accounts for its own.
+///
+/// Two conditions rather than one, because either alone misfires: the absolute floor alone fires
+/// on the rounding of any multi-hour recording, and the ratio alone fires on a ten-second clip
+/// that lost a second to its first buffer.
+fn capture_gap(captured_seconds: f64, elapsed_seconds: f64) -> Option<f64> {
+    let missing = elapsed_seconds - captured_seconds;
+    (missing > CAPTURE_GAP_TOLERANCE_SECS && captured_seconds < elapsed_seconds * 0.9).then_some(missing)
+}
+
+/// Whole hours, minutes and seconds, for a line a user reads rather than parses.
+fn format_duration(seconds: f64) -> String {
+    let total = seconds.max(0.0).round() as u64;
+    let (hours, minutes, secs) = (total / 3600, (total % 3600) / 60, total % 60);
+    if hours > 0 {
+        format!("{hours}h {minutes:02}m {secs:02}s")
+    } else if minutes > 0 {
+        format!("{minutes}m {secs:02}s")
+    } else {
+        format!("{secs}s")
+    }
+}
+
+/// Audio the capture callback could not write, counted instead of swallowed.
+///
+/// All three loss paths in `write_input_data` used to return quietly: a contended `try_lock`
+/// discards a whole buffer, a writer already taken at stop discards one too, and a failing
+/// `write_sample` discarded a single sample. So a recording could come back short with nothing
+/// anywhere saying so, which on inspection is indistinguishable from a device that stopped
+/// delivering callbacks -- the failure behind both of this month's reports. Counting does not
+/// recover the audio; it makes the loss attributable, which is the part that was missing.
+#[derive(Default)]
+pub struct CaptureDrops {
+    buffers: AtomicU64,
+    samples: AtomicU64,
+}
+
+impl CaptureDrops {
+    fn buffer_dropped(&self, samples: usize) {
+        self.buffers.fetch_add(1, Ordering::Relaxed);
+        self.samples.fetch_add(samples as u64, Ordering::Relaxed);
+    }
+
+    fn sample_dropped(&self) {
+        self.samples.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// `None` when nothing was lost, so a clean capture and an uncounted one cannot render alike.
+    fn report(&self) -> Option<String> {
+        let buffers = self.buffers.load(Ordering::Relaxed);
+        let samples = self.samples.load(Ordering::Relaxed);
+        (buffers > 0 || samples > 0).then(|| format!("{samples} sample(s) in {buffers} buffer(s) never reached the file"))
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioDevice {
@@ -157,9 +219,20 @@ pub async fn start_record(app_handle: AppHandle, devices: Vec<AudioDevice>, reco
     let mut wav_paths: Vec<(PathBuf, u32)> = Vec::new();
     let mut stream_handles = Vec::new();
     let mut stream_writers = Vec::new();
+    let mut stream_drops: Vec<Arc<CaptureDrops>> = Vec::new();
+    // Samples per second of wall time for each capture, so the audio written can be compared
+    // against the time the recording actually ran.
+    let mut stream_rates: Vec<u32> = Vec::new();
+    let started_at = Instant::now();
     // One meter for the whole session: input and output streams both feed it, so the UI sees
     // the max of the two under a single throttled `record_level` event.
     let meter = Arc::new(LevelMeter::new(app_handle.clone()));
+    // Resolved once, not per call. `get_vibe_temp_folder` stamps `Local::now()`'s date into the
+    // directory name, so a recording that crossed midnight scattered its own files over two
+    // directories: the per-device wavs in yesterday's, the merge output and the normalized result
+    // in today's. `remove_recording_intermediates` and `available_path` then worked against a
+    // directory holding half the recording, and `cleaner.rs` treats the older one as stale.
+    let temp_folder = get_vibe_temp_folder();
 
     for device in devices {
         tracing::debug!("Recording from device: {}", device.name);
@@ -175,8 +248,9 @@ pub async fn start_record(app_handle: AppHandle, devices: Vec<AudioDevice>, reco
             get_output_device_and_config(&host, &device)?
         };
         let spec = wav_spec_from_config(&config);
+        stream_rates.push(spec.sample_rate * u32::from(spec.channels));
 
-        let path = get_vibe_temp_folder().join(format!("{}.wav", random_string(10)));
+        let path = temp_folder.join(format!("{}.wav", random_string(10)));
         tracing::debug!("WAV file path: {:?}", path);
         wav_paths.push((path.clone(), 0));
 
@@ -185,7 +259,9 @@ pub async fn start_record(app_handle: AppHandle, devices: Vec<AudioDevice>, reco
         stream_writers.push(writer.clone());
         let writer_2 = writer.clone();
 
-        let stream = build_input_stream(&device, config, writer_2, meter.clone())?;
+        let drops = Arc::new(CaptureDrops::default());
+        stream_drops.push(drops.clone());
+        let stream = build_input_stream(&device, config, writer_2, meter.clone(), drops)?;
         stream.play()?;
         tracing::debug!("Stream started playing");
 
@@ -196,6 +272,10 @@ pub async fn start_record(app_handle: AppHandle, devices: Vec<AudioDevice>, reco
 
     let app_handle_clone = app_handle.clone();
     app_handle.once("stop_record", move |_event| {
+        // Problems found while closing the capture files. These used to reach the log only, where
+        // the user never looks; they are folded into the same `warning` the merge and the
+        // normalization already use, so a short recording arrives with its reason attached.
+        let mut close_problems: Vec<String> = Vec::new();
         for (i, stream_handle) in stream_handles.iter().enumerate() {
             let stream_handle = stream_handle.lock().map_err(|e| eyre!("{:?}", e)).log_error();
             if let Some(mut stream_handle) = stream_handle {
@@ -205,10 +285,53 @@ pub async fn start_record(app_handle: AppHandle, devices: Vec<AudioDevice>, reco
                     tracing::debug!("Pausing stream");
                     stream.0.pause().map_err(|e| eyre!("{:?}", e)).log_error();
                     tracing::debug!("Finalizing writer");
-                    let writer = writer.lock().expect("lock").take().expect("writer");
+                    // A poisoned lock means a capture callback panicked. Everything written so far
+                    // is still in the writer, so recover it instead of panicking here: this runs
+                    // inside an event handler, and unwinding would take the whole recording with it.
+                    let taken = match writer.lock() {
+                        Ok(mut guard) => guard.take(),
+                        Err(poisoned) => poisoned.into_inner().take(),
+                    };
+                    let Some(writer) = taken else {
+                        let message = format!("capture {} had no writer left to close", i + 1);
+                        tracing::error!("{message}");
+                        close_problems.push(message);
+                        continue;
+                    };
                     let written = writer.len();
                     wav_paths[i] = (wav_paths[i].0.clone(), written);
-                    writer.finalize().map_err(|e| eyre!("{:?}", e)).log_error();
+                    // `finalize` is what patches the RIFF and data sizes. When it fails the header
+                    // keeps its placeholder lengths, so the file reads as truncated however much
+                    // audio is actually in it. That has to reach the user, not only the log.
+                    if let Err(error) = writer.finalize() {
+                        let message = format!("capture {} did not close cleanly: {error}", i + 1);
+                        tracing::error!("{message}");
+                        close_problems.push(message);
+                    }
+                    if let Some(lost) = stream_drops[i].report() {
+                        let message = format!("capture {}: {lost}", i + 1);
+                        tracing::error!("{message}");
+                        close_problems.push(message);
+                    }
+                    // Wall time against audio captured. A stream that stops delivering callbacks
+                    // drops no buffers to count: cpal reports nothing and the error callback never
+                    // fires, so the gap itself is the only evidence there is. Both of this month's
+                    // "cannot stop recording" reports were this -- 20 h 47 m elapsed against
+                    // 2 h 08 m of audio -- and nothing said so until the file was inspected days
+                    // later. Reporting it does not recover the audio; it ends the silence.
+                    let elapsed = started_at.elapsed().as_secs_f64();
+                    let captured = f64::from(written) / f64::from(stream_rates[i].max(1));
+                    if let Some(missing) = capture_gap(captured, elapsed) {
+                        let message = format!(
+                            "capture {} holds {} of audio for {} of recording, so {} is missing (the machine slept, or the input stream stopped delivering)",
+                            i + 1,
+                            format_duration(captured),
+                            format_duration(elapsed),
+                            format_duration(missing)
+                        );
+                        tracing::error!("{message}");
+                        close_problems.push(message);
+                    }
                 }
             }
         }
@@ -227,7 +350,7 @@ pub async fn start_record(app_handle: AppHandle, devices: Vec<AudioDevice>, reco
         };
 
         let (dst, mut warning) = if wav_paths.len() > 1 && wav_paths[0].1 > 0 && wav_paths[1].1 > 0 {
-            let dst = get_vibe_temp_folder().join(format!("{}.wav", random_string(10)));
+            let dst = temp_folder.join(format!("{}.wav", random_string(10)));
             tracing::debug!("Merging WAV files");
             match crate::ffmpeg::merge_wav_files(wav_paths[0].0.clone(), wav_paths[1].0.clone(), dst.clone()) {
                 Ok(()) if dst.is_file() => (dst, None),
@@ -248,13 +371,20 @@ pub async fn start_record(app_handle: AppHandle, devices: Vec<AudioDevice>, reco
             (best_raw, None)
         };
 
-        tracing::debug!("Emitting record_finish event");
+        if !close_problems.is_empty() {
+            let message = format!("Capture problems while closing the files: {}", close_problems.join("; "));
+            warning = Some(match warning {
+                Some(previous) => format!("{previous}; {message}"),
+                None => message,
+            });
+        }
+
         let recording_stem = recording_name
             .as_deref()
             .map(crate::cmd::files::sanitize_filename_stem)
             .filter(|name| !name.is_empty())
             .unwrap_or_else(get_local_time);
-        let temp_dir = get_vibe_temp_folder();
+        let temp_dir = temp_folder;
         let normalized = crate::cmd::files::available_path(&temp_dir, &recording_stem, "wav");
         let loudness = crate::cmd::config::normalize_loudness(&app_handle_clone)
             .then(|| crate::ffmpeg::LOUDNORM_ARGS.map(str::to_string).to_vec());
@@ -294,6 +424,7 @@ pub async fn start_record(app_handle: AppHandle, devices: Vec<AudioDevice>, reco
 
         let intermediates = wav_paths.into_iter().map(|(path, _)| path).chain(std::iter::once(dst));
         remove_recording_intermediates(intermediates, &output);
+        tracing::debug!("Emitting record_finish event");
         app_handle_clone
             .emit(
                 "record_finish",
@@ -341,6 +472,7 @@ fn build_input_stream_typed<T>(
     config: SupportedStreamConfig,
     writer: WavWriterHandle,
     meter: Arc<LevelMeter>,
+    drops: Arc<CaptureDrops>,
 ) -> Result<Stream>
 where
     T: SizedSample + hound::Sample + FromSample<T> + Mul<Output = T> + Copy,
@@ -350,7 +482,7 @@ where
         config.into(),
         move |data: &[T], _: &_| {
             meter.push(buffer_peak(data));
-            write_input_data::<T, T>(data, &writer)
+            write_input_data::<T, T>(data, &writer, &drops)
         },
         |err| tracing::error!("An error occurred on stream: {}", err),
         None,
@@ -363,12 +495,13 @@ fn build_input_stream(
     config: SupportedStreamConfig,
     writer: WavWriterHandle,
     meter: Arc<LevelMeter>,
+    drops: Arc<CaptureDrops>,
 ) -> Result<Stream> {
     match config.sample_format() {
-        cpal::SampleFormat::I8 => build_input_stream_typed::<i8>(device, config, writer, meter),
-        cpal::SampleFormat::I16 => build_input_stream_typed::<i16>(device, config, writer, meter),
-        cpal::SampleFormat::I32 => build_input_stream_typed::<i32>(device, config, writer, meter),
-        cpal::SampleFormat::F32 => build_input_stream_typed::<f32>(device, config, writer, meter),
+        cpal::SampleFormat::I8 => build_input_stream_typed::<i8>(device, config, writer, meter, drops),
+        cpal::SampleFormat::I16 => build_input_stream_typed::<i16>(device, config, writer, meter, drops),
+        cpal::SampleFormat::I32 => build_input_stream_typed::<i32>(device, config, writer, meter, drops),
+        cpal::SampleFormat::F32 => build_input_stream_typed::<f32>(device, config, writer, meter, drops),
         sample_format => bail!("Unsupported sample format '{}'", sample_format),
     }
 }
@@ -392,18 +525,132 @@ fn wav_spec_from_config(config: &cpal::SupportedStreamConfig) -> hound::WavSpec 
 
 use std::ops::Mul;
 
-fn write_input_data<T, U>(input: &[T], writer: &WavWriterHandle)
+fn write_input_data<T, U>(input: &[T], writer: &WavWriterHandle, drops: &CaptureDrops)
 where
     T: Sample,
     U: Sample + hound::Sample + FromSample<T> + Mul<Output = U> + Copy,
 {
-    if let Ok(mut guard) = writer.try_lock() {
-        if let Some(writer) = guard.as_mut() {
-            for &sample in input.iter() {
-                let sample: U = U::from_sample(sample);
-                writer.write_sample(sample).ok();
-            }
+    let Ok(mut guard) = writer.try_lock() else {
+        drops.buffer_dropped(input.len());
+        return;
+    };
+    let Some(writer) = guard.as_mut() else {
+        drops.buffer_dropped(input.len());
+        return;
+    };
+    for &sample in input.iter() {
+        let sample: U = U::from_sample(sample);
+        if writer.write_sample(sample).is_err() {
+            drops.sample_dropped();
         }
+    }
+}
+
+#[cfg(test)]
+mod gap_tests {
+    use super::{capture_gap, format_duration};
+
+    #[test]
+    fn the_2026_11_24_recording_is_reported() {
+        // Measured from the real artifact: ffprobe said 02:08:48.20 of audio, and the recording
+        // had run 20 h 47 m 23 s. This is the case the whole check exists for.
+        let missing = capture_gap(7728.2, 74843.0).expect("a gap this size has to be reported");
+        assert_eq!(format_duration(missing), "18h 38m 35s");
+    }
+
+    #[test]
+    fn a_recording_that_accounts_for_its_time_is_quiet() {
+        assert_eq!(capture_gap(3600.0, 3601.0), None);
+    }
+
+    #[test]
+    fn a_long_recording_missing_half_a_minute_is_quiet() {
+        // The ratio is what keeps this quiet: 3570 is not below 90% of 3600. Measured, after a
+        // mutation that removed the floor left this test green and showed the comment claiming
+        // otherwise was wrong.
+        assert_eq!(capture_gap(3570.0, 3600.0), None);
+    }
+
+    #[test]
+    fn a_short_clip_missing_a_tenth_of_itself_is_quiet() {
+        // Also the ratio, not the floor: 9 is not below 90% of 10.
+        assert_eq!(capture_gap(9.0, 10.0), None);
+    }
+
+    #[test]
+    fn a_two_second_clip_that_captured_almost_nothing_stays_quiet() {
+        // This is the one case the floor carries alone. The ratio fires -- 0.5 is far below 90%
+        // of 2 -- and only the absolute floor stops a two-second test recording reporting a
+        // one-second "gap". Without this case the floor is untested, which is how it was until a
+        // mutation removing it left every other test in this module green.
+        assert_eq!(capture_gap(0.5, 2.0), None);
+    }
+
+    #[test]
+    fn a_recording_that_lost_half_its_time_is_reported() {
+        assert_eq!(capture_gap(1800.0, 3600.0), Some(1800.0));
+    }
+
+    #[test]
+    fn durations_read_as_time_not_as_seconds() {
+        assert_eq!(format_duration(7728.2), "2h 08m 48s");
+        assert_eq!(format_duration(74843.0), "20h 47m 23s");
+        assert_eq!(format_duration(90.0), "1m 30s");
+        assert_eq!(format_duration(5.0), "5s");
+        assert_eq!(format_duration(0.0), "0s");
+    }
+
+    #[test]
+    fn a_negative_duration_does_not_underflow() {
+        // `missing` is a subtraction, and `total` is a u64 cast. Without the clamp this panics in
+        // debug and prints an eighteen-quintillion-second gap in release.
+        assert_eq!(format_duration(-5.0), "0s");
+    }
+}
+
+#[cfg(test)]
+mod drop_tests {
+    use super::CaptureDrops;
+
+    #[test]
+    fn a_clean_capture_reports_nothing() {
+        // Not `Some("0 sample(s)...")`. A report that always exists turns into a line the reader
+        // learns to skip, and then a real loss reads the same as a clean run.
+        assert_eq!(CaptureDrops::default().report(), None);
+    }
+
+    #[test]
+    fn a_dropped_buffer_names_the_samples_it_took_with_it() {
+        let drops = CaptureDrops::default();
+        drops.buffer_dropped(441);
+        assert_eq!(
+            drops.report().as_deref(),
+            Some("441 sample(s) in 1 buffer(s) never reached the file")
+        );
+    }
+
+    #[test]
+    fn losses_accumulate_across_buffers_and_single_samples() {
+        let drops = CaptureDrops::default();
+        drops.buffer_dropped(441);
+        drops.buffer_dropped(441);
+        drops.sample_dropped();
+        assert_eq!(
+            drops.report().as_deref(),
+            Some("883 sample(s) in 2 buffer(s) never reached the file")
+        );
+    }
+
+    #[test]
+    fn one_lost_sample_is_still_reported() {
+        // The `write_sample` path loses a sample at a time, which is the easiest kind of loss to
+        // dismiss as noise -- and the kind that accumulates silently over a twenty-hour capture.
+        let drops = CaptureDrops::default();
+        drops.sample_dropped();
+        assert_eq!(
+            drops.report().as_deref(),
+            Some("1 sample(s) in 0 buffer(s) never reached the file")
+        );
     }
 }
 
