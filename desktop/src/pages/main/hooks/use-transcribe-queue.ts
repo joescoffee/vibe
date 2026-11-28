@@ -334,7 +334,24 @@ export function useTranscribeQueue(): TranscribeQueue {
 			const current = preferenceRef.current
 			if (!current.autoExport.enabled || segments.length === 0) return null
 			const result = await exportTranscript(
-				{ name: job.name, path: job.path, segments, summary: job.summary, speakerNames: job.speakerNames },
+				{
+					name: job.name,
+					path: job.path,
+					segments,
+					summary: job.summary,
+					speakerNames: job.speakerNames,
+					// The same four facts `persist` writes into the record below. Until now they
+					// stopped at the record: every export format dropped them, so a transcript
+					// landing in a knowledge base carried no date, language, model or origin.
+					// `createdAt` is export time rather than the record's, because auto-export and
+					// `persist` run independently; they are seconds apart.
+					provenance: {
+						source: job.path,
+						createdAt: new Date().toISOString(),
+						language: current.modelOptions.lang,
+						model: current.modelPath ?? undefined,
+					},
+				},
 				current.autoExport,
 				{
 					direction: current.textAreaDirection,

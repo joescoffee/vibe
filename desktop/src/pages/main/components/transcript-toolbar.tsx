@@ -239,6 +239,7 @@ export default function TranscriptToolbar({
 		showTimestamps: exportOptions.showTimestamps,
 		showSpeakers: exportOptions.showSpeakers,
 		speakerNames: job?.speakerNames,
+		provenance: job ? { source: job.path, language: preference.modelOptions.lang, model: preference.modelPath ?? undefined } : undefined,
 	})
 
 	useEffect(() => {

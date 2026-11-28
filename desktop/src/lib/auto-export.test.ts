@@ -1,5 +1,14 @@
 import { describe, expect, it, vi } from 'vitest'
-import { DEFAULT_AUTO_EXPORT, exportTranscript, sharedFolder, summarizeResults, type ExportIo, type ExportInput, type ExportRendering } from './auto-export'
+import {
+	DEFAULT_AUTO_EXPORT,
+	exportTranscript,
+	renderExport,
+	sharedFolder,
+	summarizeResults,
+	type ExportIo,
+	type ExportInput,
+	type ExportRendering,
+} from './auto-export'
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
 vi.mock('@tauri-apps/api/path', () => ({ join: vi.fn(), dirname: vi.fn() }))
@@ -22,6 +31,39 @@ const rendering: ExportRendering = {
 	labels: { transcript: 'Transcript', summary: 'Summary' },
 }
 const messages = { skipped: (names: string) => `already had ${names}`, fallback: 'source folder is read-only' }
+
+describe('provenance reaches the written file', () => {
+	// `transcript-export.test.ts` proves the block is built correctly. This proves auto-export
+	// actually hands it over -- the wiring, not the formatter. Without this the option can be
+	// present, tested and never populated, which is how a feature passes its own tests and does
+	// nothing in the app.
+	const provenance = {
+		source: '/rec/interview-02.mp4',
+		createdAt: '2026-11-28T04:18:42.000Z',
+		language: 'zh',
+		model: '/models/ggml-large-v3.bin',
+	}
+
+	it('markdown opens with the source block', async () => {
+		const text = String(await renderExport('md', { ...input, provenance }, rendering))
+		expect(text.startsWith('---\n')).toBe(true)
+		expect(text).toContain('source: "interview-02.mp4"')
+		expect(text).toContain('transcribed: "2026-11-28T04:18:42.000Z"')
+		expect(text).toContain('language: "zh"')
+		expect(text).toContain('model: "ggml-large-v3.bin"')
+	})
+
+	it('json carries a source object', async () => {
+		const parsed = JSON.parse(String(await renderExport('json', { ...input, provenance }, rendering)))
+		expect(parsed.source.source).toBe('interview-02.mp4')
+		expect(parsed.source.model).toBe('ggml-large-v3.bin')
+	})
+
+	it('an export without provenance is byte-for-byte what it was before', async () => {
+		const text = String(await renderExport('md', input, rendering))
+		expect(text).not.toContain('---')
+	})
+})
 
 /** A fake disk: a set of existing paths, a log of writes, and one folder that refuses writes. */
 function fakeIo(existing: string[] = [], readOnly: string | null = null) {

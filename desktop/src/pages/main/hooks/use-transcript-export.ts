@@ -11,7 +11,7 @@ import { openPath } from '~/lib/app'
 import { toDocx } from '~/lib/docx'
 import { projectExportFilename } from '~/lib/project-name'
 import { transcriptToPdf } from '~/lib/pdf/transcript-pdf'
-import { serializeTranscriptExport, type TranscriptExportContent, type TranscriptExportOptions } from '~/lib/transcript-export'
+import { serializeTranscriptExport, type TranscriptExportContent, type TranscriptExportOptions, type TranscriptProvenance } from '~/lib/transcript-export'
 import type { Segment, SpeakerNames } from '~/lib/transcript'
 import type { NamedPath } from '~/lib/types'
 import { usePreferenceProvider } from '~/providers/preference'
@@ -28,6 +28,9 @@ interface UseTranscriptExportOptions {
 	showTimestamps: boolean
 	showSpeakers: boolean
 	speakerNames?: SpeakerNames
+	/** Source, language and model. No `createdAt`: an interactive export can happen days after the
+	 * transcription, and stamping export time as the transcription date would be a false fact. */
+	provenance?: TranscriptProvenance
 }
 
 export function useTranscriptExport({
@@ -41,6 +44,7 @@ export function useTranscriptExport({
 	showTimestamps,
 	showSpeakers,
 	speakerNames,
+	provenance,
 }: UseTranscriptExportOptions) {
 	const preference = usePreferenceProvider()
 	const speakerLabel = m.speakerPrefix()
@@ -54,6 +58,7 @@ export function useTranscriptExport({
 			title: file?.name ?? '',
 			direction: direction ?? preference.textAreaDirection,
 			theme: preference.exportOptions.theme,
+			provenance,
 		}),
 		[
 			content,
@@ -61,6 +66,7 @@ export function useTranscriptExport({
 			file?.name,
 			preference.exportOptions.theme,
 			preference.textAreaDirection,
+			provenance,
 			showSpeakers,
 			showTimestamps,
 			speakerLabel,

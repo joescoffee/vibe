@@ -6,7 +6,7 @@ import { toDocx } from '~/lib/docx'
 import { transcriptToPdf } from '~/lib/pdf/transcript-pdf'
 import { projectExportFilename } from '~/lib/project-name'
 import type { Segment, SpeakerNames } from '~/lib/transcript'
-import { serializeTranscriptExport, type TranscriptExportOptions } from '~/lib/transcript-export'
+import { serializeTranscriptExport, type TranscriptExportOptions, type TranscriptProvenance } from '~/lib/transcript-export'
 import { transcriptsFolder } from '~/lib/transcripts-store'
 
 /**
@@ -56,6 +56,8 @@ export interface ExportInput {
 	segments: Segment[]
 	summary?: string
 	speakerNames?: SpeakerNames
+	/** Source, date, language and model, so the written file says where it came from. */
+	provenance?: TranscriptProvenance
 }
 
 export interface ExportRendering {
@@ -103,6 +105,7 @@ export async function renderExport(format: TextFormat, input: ExportInput, rende
 		title: input.name,
 		direction: rendering.direction,
 		theme: rendering.theme,
+		provenance: input.provenance,
 	}
 	if (format === 'pdf') {
 		return transcriptToPdf(input.segments, input.summary ?? '', options, rendering.labels)
