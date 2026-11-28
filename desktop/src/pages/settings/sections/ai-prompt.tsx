@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { m } from '~/paraglide/messages.js'
-import { PLACEHOLDERS, createClient, fillPrompt, presets, type AiSettings } from '~/lib/ai'
+import { PLACEHOLDERS, connectionFor, createClient, defaultModel, fillPrompt, presets, type AiPlatform, type AiSettings } from '~/lib/ai'
 import { Button } from '~/components/ui/button'
 import { Spinner } from '~/components/ui/spinner'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '~/components/ui/select'
 import { Switch } from '~/components/ui/switch'
 import { Textarea } from '~/components/ui/textarea'
 import { cn } from '~/lib/style'
@@ -62,7 +63,9 @@ export function AiPromptSection({ vm, task }: { vm: SettingsViewModel; task: AiT
 	async function tryIt() {
 		setTrial({ status: 'running' })
 		try {
-			const text = await createClient(ai.connection).ask(fillPrompt(settings.prompt, { text: sample, transcript: sample, language: 'English' }))
+			// This task's connection, not the shared one: a trial that runs somewhere the real task
+			// does not is a trial of the wrong model.
+			const text = await createClient(connectionFor(ai, task)).ask(fillPrompt(settings.prompt, { text: sample, transcript: sample, language: 'English' }))
 			setTrial({ status: 'done', text: text.trim() })
 		} catch (error) {
 			setTrial({ status: 'error', error: String(error instanceof Error ? error.message : error) })
@@ -71,10 +74,33 @@ export function AiPromptSection({ vm, task }: { vm: SettingsViewModel; task: AiT
 
 	return (
 		<div className="space-y-6">
-			<SettingsGroup description={task === 'summary' ? m.aiSummaryTaskInfo() : m.aiDictationTaskInfo()}>
-				<SettingsRow label={task === 'summary' ? m.aiSummaryTask() : m.aiDictationTask()}>
+			<SettingsGroup description={task === 'summary' ? m.aiSummaryTaskInfo() : task === 'repair' ? m.aiRepairTaskInfo() : m.aiDictationTaskInfo()}>
+				<SettingsRow label={task === 'summary' ? m.aiSummaryTask() : task === 'repair' ? m.aiRepairTask() : m.aiDictationTask()}>
 					<Switch checked={settings.enabled} onCheckedChange={(enabled) => update({ enabled })} />
 				</SettingsRow>
+				{task === 'repair' && (
+					<SettingsRow label={m.aiTaskRunsOn()} description={m.aiTaskRunsOnInfo()}>
+						<Select
+							value={settings.connection?.platform ?? 'shared'}
+							onValueChange={(value) =>
+								// `{}` rather than a deleted field: absent means "never chosen" and gets
+								// the Ollama default back on the next launch, which would undo this.
+								update({ connection: value === 'shared' ? {} : { platform: value as AiPlatform, model: defaultModel(value as AiPlatform) } })
+							}>
+							<SelectTrigger className="w-52">
+								<SelectValue />
+							</SelectTrigger>
+							<SelectContent>
+								<SelectItem value="shared">{m.aiTaskRunsOnShared()}</SelectItem>
+								{(['ollama', 'claude', 'openai'] as const).map((platform) => (
+									<SelectItem key={platform} value={platform}>
+										{platform}
+									</SelectItem>
+								))}
+							</SelectContent>
+						</Select>
+					</SettingsRow>
+				)}
 			</SettingsGroup>
 
 			<SettingsGroup title={m.aiPresets()}>

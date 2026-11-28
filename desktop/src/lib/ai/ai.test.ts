@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { DEFAULT_AI, migrateLegacy, modernizePrompt, presetPrompt, withTaskDefaults, type AiSettings } from './config'
+import { DEFAULT_AI, connectionFor, migrateLegacy, modernizePrompt, presetPrompt, withTaskDefaults, type AiSettings } from './config'
 import { chunkLines, createClient, fillPrompt, inputBudgetBytes, testConnection } from './client'
 
 const fetchMock = vi.fn()
@@ -178,5 +178,80 @@ describe('the repair preset', () => {
 
 	it('is not inherited from the pre-3.2 summarize switch', () => {
 		expect(migrateLegacy({ enabled: true, prompt: 'summarize %s' }).tasks.repair.enabled).toBe(false)
+	})
+})
+
+describe('connectionFor', () => {
+	it('runs repair on Ollama by default, so turning it on cannot start billing the shared API', () => {
+		expect(DEFAULT_AI.connection.platform).toBe('claude')
+		expect(connectionFor(DEFAULT_AI, 'repair').platform).toBe('ollama')
+		expect(connectionFor(DEFAULT_AI, 'summary').platform).toBe('claude')
+	})
+
+	it('keeps every field the task does not override', () => {
+		const settings: AiSettings = {
+			...DEFAULT_AI,
+			connection: { ...DEFAULT_AI.connection, ollamaBaseUrl: 'http://10.0.0.2:11434', contextTokens: 8_192 },
+		}
+
+		const connection = connectionFor(settings, 'repair')
+
+		expect(connection.ollamaBaseUrl).toBe('http://10.0.0.2:11434')
+		expect(connection.contextTokens).toBe(8_192)
+		expect(connection.platform).toBe('ollama')
+	})
+
+	it('returns the shared object itself for a task that overrides nothing, and for one that chose it', () => {
+		// Identity, not equality: both hooks build their client inside a `useMemo` keyed on this, so
+		// a fresh object every render is a fresh HTTP client every render.
+		expect(connectionFor(DEFAULT_AI, 'summary')).toBe(DEFAULT_AI.connection)
+		const shared: AiSettings = { ...DEFAULT_AI, tasks: { ...DEFAULT_AI.tasks, repair: { ...DEFAULT_AI.tasks.repair, connection: {} } } }
+		expect(connectionFor(shared, 'repair')).toBe(shared.connection)
+	})
+
+	it('follows a task pinned to a paid platform, because this is a default and not a restriction', () => {
+		const pinned: AiSettings = {
+			...DEFAULT_AI,
+			tasks: { ...DEFAULT_AI.tasks, repair: { ...DEFAULT_AI.tasks.repair, connection: { platform: 'openai', model: 'gpt-5.6-luna' } } },
+		}
+
+		expect(connectionFor(pinned, 'repair')).toMatchObject({ platform: 'openai', model: 'gpt-5.6-luna' })
+	})
+})
+
+describe('the repair task override, across versions', () => {
+	it('is backfilled for a config written by the build that added the task but not the override', () => {
+		// Not hypothetical: that build shipped. Without the backfill its users keep running whole
+		// transcripts through whatever the shared connection is, which is the cost this default
+		// exists to avoid.
+		const stored = {
+			connection: DEFAULT_AI.connection,
+			tasks: {
+				summary: DEFAULT_AI.tasks.summary,
+				dictation: DEFAULT_AI.tasks.dictation,
+				repair: { enabled: true, preset: 'terms', prompt: presetPrompt('terms') },
+			},
+		} as unknown as AiSettings
+
+		const settings = withTaskDefaults(stored)
+
+		expect(settings.tasks.repair.connection).toEqual({ platform: 'ollama', model: 'gemma4:e2b' })
+		expect(settings.tasks.repair.enabled).toBe(true)
+	})
+
+	it('leaves an explicit empty override alone, so choosing the shared connection survives a launch', () => {
+		const stored: AiSettings = {
+			...DEFAULT_AI,
+			tasks: { ...DEFAULT_AI.tasks, repair: { ...DEFAULT_AI.tasks.repair, connection: {} } },
+		}
+
+		expect(withTaskDefaults(stored).tasks.repair.connection).toEqual({})
+		expect(withTaskDefaults(stored)).toBe(stored)
+	})
+
+	it('does not share the default override object with the config it fills', () => {
+		const first = withTaskDefaults({ connection: DEFAULT_AI.connection } as unknown as AiSettings)
+
+		expect(first.tasks.repair.connection).not.toBe(DEFAULT_AI.tasks.repair.connection)
 	})
 })
