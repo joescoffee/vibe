@@ -12,6 +12,15 @@ name: Test Server
 # binary and runs on workflow_dispatch only.
 
 on:
+    # Also on push to main. Every change between 2026-10-05 and 2026-11-28 was merged locally and
+    # pushed, never opened as a pull request, so this workflow did not run once in that time and
+    # the only thing judging main was the weekly gate.
+    push:
+        branches:
+            - main
+        paths:
+            - 'server/**'
+            - '.github/workflows/server-tests.yml'
     pull_request:
         paths:
             - 'server/**'

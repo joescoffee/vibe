@@ -64,8 +64,12 @@ commit on the branch. REJECT (1) or BLOCKED (2) means `git checkout -- .` and ke
 Record the outcome either way:
   uv run scripts/improve/night.py finish --item <id> --verdict ACCEPT|REJECT|BLOCKED --note "<one line>"
 
-Never push. Never merge. Never leave the branch. Never touch desktop/src-tauri/binaries/,
-i18n/desktop/en-US.json, plans/, or the release workflows. Only the item route.py offered.
+`--verdict` is your claim. `finish` runs the gates itself and compares what you changed with the
+list `begin` printed, then records the worse of the two. If it records something other than
+ACCEPT, revert what you committed in this cycle.
+
+Never push. Never merge. Never leave the branch. Never touch anything on the list `begin` printed:
+it includes the evaluator and this runner. Only the item route.py offered.
 PROMPT
 )" 2>&1 | tail -40
   say "cycle $cycle done"

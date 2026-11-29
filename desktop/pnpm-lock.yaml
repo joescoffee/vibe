@@ -216,6 +216,9 @@ importers:
       jsdom:
         specifier: ^29.1.1
         version: 29.1.1(@noble/hashes@1.8.0)
+      jszip:
+        specifier: 3.10.1
+        version: 3.10.1
       npm-check-updates:
         specifier: ^19.3.2
         version: 19.3.2

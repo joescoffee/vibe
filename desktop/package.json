@@ -85,6 +85,7 @@
 		"eslint-plugin-react": "^7.37.5",
 		"globals": "^17.7.0",
 		"jsdom": "^29.1.1",
+		"jszip": "3.10.1",
 		"npm-check-updates": "^19.3.2",
 		"pdfjs-dist": "^6.2.108",
 		"postcss": "^8.5.6",

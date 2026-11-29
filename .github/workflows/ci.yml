@@ -9,6 +9,24 @@ name: CI
 # trigger: a Rust-only change should not pay for a frontend run.
 
 on:
+    # Also on push to main. Every change between 2026-10-05 and 2026-11-28 was merged locally and
+    # pushed, never opened as a pull request, so this workflow did not run once in that time and
+    # the only thing judging main was the weekly gate.
+    push:
+        branches:
+            - main
+        paths:
+            - 'desktop/src/**'
+            - 'desktop/package.json'
+            - 'desktop/pnpm-lock.yaml'
+            - 'desktop/vite.config.ts'
+            - 'desktop/vitest.setup.ts'
+            - 'desktop/tsconfig*.json'
+            - 'i18n/**'
+            - 'website/**'
+            - 'scripts/**'
+            - 'chorefile'
+            - '.github/workflows/ci.yml'
     pull_request:
         paths:
             - 'desktop/src/**'
