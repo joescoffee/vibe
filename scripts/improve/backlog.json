@@ -231,6 +231,16 @@
       "routes_to": "bug-fix.md",
       "needs_human": false,
       "blocked_by": null
+    },
+    {
+      "id": "meeting-detect-test-fails-once-on-ci",
+      "title": "A meeting-detect test failed once on the CI runner and nobody knows which",
+      "found": "weekly gate run 46210196342 on f3929f18, 2026-11-29",
+      "detail": "`root.test` failed with `error: test failed, to rerun pass -p meeting-detect --lib`. The crate had not changed since 51e57747, where the same gate passed on 2026-11-23, and it passed again on 9a921798 forty minutes later (run 46213069790) and locally. So it is intermittent, and the artifact for the failing run could not name the test: evaluate.py kept only the tail of stdout+stderr and the compile log pushed the test output out. That is fixed, so the next failure will name it. Suspects, unproven: the watcher tests in lib.rs that assert a wall-clock budget (recv_timeout of one second, `started.elapsed() < 1s`, `< 2s`) on a shared runner. Do not loosen a budget on suspicion; wait for a failure that names the test.",
+      "class": "test-infrastructure",
+      "routes_to": "feature.md",
+      "needs_human": false,
+      "blocked_by": "needs one more failing run to identify the test; the evaluator now records it"
     }
   ]
 }
