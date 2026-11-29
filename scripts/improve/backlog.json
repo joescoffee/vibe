@@ -205,7 +205,13 @@
       "class": "test-infrastructure",
       "routes_to": "feature.md",
       "needs_human": false,
-      "blocked_by": null
+      "blocked_by": null,
+      "closed": {
+        "verdict": "ACCEPT",
+        "commit": "5211ebc0",
+        "branch": "?",
+        "recorded": "2026-11-29"
+      }
     },
     {
       "id": "fixture-at-sixteen",
