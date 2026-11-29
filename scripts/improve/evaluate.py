@@ -5,7 +5,7 @@
 # ///
 """The gate a regular improvement loop is allowed to commit behind.
 
-`chore ci` is the pull-request gate: nine checks, fast, scoped to what a PR touches. It is not
+`chore ci` is the pull-request gate: fast, scoped to what a PR touches. It is not
 enough to let an agent commit unattended, because it never compiles `server/` and never touches
 `handoff/`. Both of those have shipped defects this year that nothing mechanical would have caught
 -- the unbounded inbound buffer and the unauthenticated transcription endpoint were found by a
@@ -86,6 +86,8 @@ def gates() -> list[Gate]:
         Gate("frontend.lint",      ["pnpm", "exec", "eslint", "src"], d, needs="pnpm"),
         Gate("i18n",               ["uv", "run", "scripts/check_i18n.py"], ROOT, needs="uv"),
         Gate("quality.selftest",   ["uv", "run", "scripts/transcript_quality.py", "--self-test"], ROOT, needs="uv"),
+        Gate("quality.fixtures",   ["uv", "run", "scripts/transcript_quality.py", "--check-fixtures",
+                                    "scripts/fixtures/transcripts"], ROOT, needs="uv"),
         Gate("verify.selftest",    ["uv", "run", ".claude/skills/verify-vibe/verify_vibe.py", "self-test"], ROOT, needs="uv"),
         Gate("root.fmt",           ["cargo", "fmt", "--manifest-path", "Cargo.toml", "--all", "--", "--check"], ROOT, "root", "cargo"),
         Gate("root.clippy",        ["cargo", "clippy", "--manifest-path", "Cargo.toml", "--all-targets", "--", "-D", "warnings"], ROOT, "root", "cargo"),
@@ -112,6 +114,26 @@ def identity() -> dict:
         "tree_clean": git("status", "--porcelain") == "",
         "unpushed": git("rev-list", "--count", "@{u}..HEAD"),
     }
+
+
+KEEP = 10000
+
+
+def kept(stdout: str, stderr: str) -> str:
+    """The end of each stream, separately.
+
+    This used to keep the last 20,000 characters of `stdout + stderr`. `cargo test` writes which
+    test failed to stdout and the compile log to stderr, and the compile log alone is longer than
+    that -- so on 2026-11-29 the artifact for a failing `root.test` held 429 lines of `Compiling`
+    and not one line naming the test. The tail of a concatenation is the tail of whichever stream
+    came second.
+    """
+    parts = []
+    for name, text in (("stdout", stdout), ("stderr", stderr)):
+        if text.strip():
+            cut = len(text) > KEEP
+            parts.append(f"--- {name}{f' (last {KEEP} of {len(text)} characters)' if cut else ''} ---\n{text[-KEEP:]}")
+    return "\n".join(parts)
 
 
 def run_gate(gate: Gate, extra_env: dict | None = None) -> dict:
@@ -147,7 +169,7 @@ def run_gate(gate: Gate, extra_env: dict | None = None) -> dict:
         # runner log, which is the thing this file exists to replace. Terminals get a summary,
         # the JSON keeps everything.
         "detail": "" if proc.returncode == 0 else " / ".join(line.strip() for line in tail[-3:])[:300],
-        "output": "" if proc.returncode == 0 else output[-20000:],
+        "output": "" if proc.returncode == 0 else kept(proc.stdout, proc.stderr),
     }
 
 
@@ -242,6 +264,17 @@ def self_test() -> int:
     ok = derived == "BLOCKED"
     failures += 0 if ok else 1
     print(f"   {'ok' if ok else 'MISMATCH'}  {derived}")
+
+    print("8. a long stderr must not push the failing test's stdout out of the record")
+    noisy = Gate("probe.noisy", ["sh", "-c",
+                 "echo 'test watcher::flaky ... FAILED'; "
+                 "i=0; while [ $i -lt 2000 ]; do echo '   Compiling some-crate v1.2.3' >&2; i=$((i+1)); done; exit 101"],
+                 ROOT, needs="sh")
+    row = run_gate(noisy)
+    ok = "watcher::flaky ... FAILED" in row["output"] and "Compiling some-crate" in row["output"]
+    failures += 0 if ok else 1
+    print(f"   {'ok' if ok else 'MISMATCH'}  stdout kept={'watcher::flaky' in row['output']} "
+          f"stderr kept={'Compiling some-crate' in row['output']} ({len(row['output'])} characters)")
 
     print(f"\nself-test: {'PASS' if not failures else f'FAIL ({failures})'}")
     return 1 if failures else 0

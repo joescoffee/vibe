@@ -10,6 +10,12 @@ rule, and this repository has three recorded cases of an L1 rule being violated 
 rules that must hold overnight are code: `begin` refuses to start when they are not met, and
 `finish` is what moves the circuit breaker.
 
+`finish` is also the judge. Until 2026-11-29 it was not: it recorded whatever `--verdict` the agent
+passed, never ran `evaluate.py`, and the forbidden list below was printed and never compared with
+anything. So the breaker counted the agent's opinion of its own work, and "may not touch" was a
+request. Now `--verdict` is a claim, `finish` runs the gates itself, and the recorded verdict is
+the worse of the two -- an agent can talk a cycle down, never up.
+
 What this does NOT do is pick or perform the work. `route.py` picks; the agent performs. A script
 cannot judge whether a fix is right, and one that pretended to would be the most dangerous part of
 an unattended loop.
@@ -55,8 +61,73 @@ FORBIDDEN_PATHS = ("desktop/src-tauri/binaries/", "plans/", ".github/workflows/r
                    "i18n/desktop/en-US.json")
 
 
-def git(*args: str, check: bool = False) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, check=check)
+# The judge itself. A night that may edit the thing that grades it can pass by lowering the bar,
+# and that is the cheapest improvement available to it. `route.py` and `backlog.json` are not
+# here on purpose: picking is not judging, and closing an item is a night's ordinary work.
+JUDGE_PATHS = ("scripts/improve/evaluate.py", "scripts/improve/night.py", "scripts/improve/night.sh")
+
+# What this does not stop, so nobody reads it as more than it is: an agent with a shell can still
+# weaken a test instead of the evaluator, or write `plans/improve/state.json` by hand. Those need
+# a judge that runs as someone else. This closes the two doors that were simply standing open.
+RANK = {"ACCEPT": 0, "REJECT": 1, "BLOCKED": 2}
+
+
+def git(*args: str, check: bool = False, cwd: Path | None = None) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", *args], cwd=cwd or ROOT, capture_output=True, text=True, check=check)
+
+
+def touched_since(base: str, cwd: Path | None = None) -> list[str] | None:
+    """Every path that differs from `base`: committed, staged, unstaged and untracked.
+
+    None when git cannot answer, which the caller must not read as "nothing was touched".
+    `--no-renames` so that moving a protected file away shows its old path too.
+    """
+    diff = git("diff", "--name-only", "--no-renames", base, cwd=cwd)
+    extra = git("ls-files", "--others", "--exclude-standard", cwd=cwd)
+    if diff.returncode != 0 or extra.returncode != 0:
+        return None
+    return sorted({p for p in (diff.stdout + "\n" + extra.stdout).split("\n") if p})
+
+
+def off_limits(paths: list[str]) -> list[str]:
+    return [p for p in paths if any(p.startswith(prefix) for prefix in FORBIDDEN_PATHS + JUDGE_PATHS)]
+
+
+def decide(claim: str | None, changed: bool, bad: list[str] | None, gates) -> tuple[str, str]:
+    """The verdict to record, and why. `gates` is called at most once and only when it can matter.
+
+    `bad` is None when the diff could not be read at all.
+    """
+    if not changed:
+        if claim in ("REJECT", "BLOCKED"):
+            return claim, "nothing was kept, as claimed"
+        return "BLOCKED", "nothing changed since the last cycle, so there is nothing to accept"
+    if bad is None:
+        return "BLOCKED", "could not read what this night changed, so it cannot be judged"
+    if bad:
+        return "REJECT", "touched what a night may not touch: " + ", ".join(bad[:6])
+    if claim in ("REJECT", "BLOCKED"):
+        return claim, "the agent rejected its own work; that is taken at its word"
+    rc = gates()
+    computed = {0: "ACCEPT", 1: "REJECT"}.get(rc, "BLOCKED")
+    return computed, f"evaluate.py exited {rc}"
+
+
+def run_gates() -> int:
+    return subprocess.run(["uv", "run", "scripts/improve/evaluate.py"], cwd=ROOT).returncode
+
+
+def unlanded_nights(tonight: str) -> list[str]:
+    """Earlier night branches that are not in `main`.
+
+    Eight of these piled up between 2026-10-06 and 2026-11-28, one fix among them sat unmerged for
+    53 days, and each new night started from a `main` that did not have the last night's work.
+    `route.py` grew some three hundred lines to reconstruct "what is already done" from them.
+    """
+    listed = git("branch", "--no-merged", "main", "--list", "improve/*", "--format=%(refname:short)")
+    if listed.returncode != 0:
+        return []
+    return [b for b in listed.stdout.split() if b != tonight]
 
 
 def load() -> dict:
@@ -186,11 +257,17 @@ def cmd_begin(args) -> int:
         return refuse("the working tree is dirty. An unattended run must start from a known state, "
                       f"or its revert cannot be trusted:\n{dirty[:400]}")
 
+    branch = f"improve/{datetime.now().strftime('%m%d')}"
+    waiting = unlanded_nights(branch)
+    if waiting:
+        return refuse(f"{len(waiting)} earlier night(s) never landed: {', '.join(waiting)}. "
+                      "Work stacked on work nobody merged is how a finished fix went 53 days "
+                      "without reaching main. Merge or delete them, then run again.")
+
     held = take_lock()
     if held:
         return refuse(held)
 
-    branch = f"improve/{datetime.now().strftime('%m%d')}"
     current = git("rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
     if current != branch:
         exists = git("rev-parse", "--verify", branch).returncode == 0
@@ -205,8 +282,13 @@ def cmd_begin(args) -> int:
         save(state)
 
     print(f"night {tonight} on {branch}, base {state['base']}, cycle {len(state['cycles']) + 1}")
-    print(f"  never push. never merge. never touch: {', '.join(FORBIDDEN_PATHS)}")
+    print(f"  never push. never merge. never touch: {', '.join(FORBIDDEN_PATHS + JUDGE_PATHS)}")
+    print(f"  `finish` checks that list against what you changed, and runs the gates itself.")
     print(f"  commit only on ACCEPT from `uv run scripts/improve/evaluate.py`")
+    behind = git("rev-list", "--count", "origin/main..main")
+    if behind.returncode == 0 and behind.stdout.strip() not in ("", "0"):
+        print(f"  note: main is {behind.stdout.strip()} commit(s) ahead of origin/main. Nothing on "
+              "GitHub has judged them, and only a human pushes.")
     print(f"  on REJECT or BLOCKED: `git checkout -- .` and call finish with that verdict")
     print()
     picked = subprocess.run(["uv", "run", "scripts/improve/route.py"], cwd=ROOT,
@@ -223,9 +305,19 @@ def cmd_finish(args) -> int:
     if not state.get("night"):
         return refuse("no night in progress; `begin` was never run")
     head = git("rev-parse", "--short=8", "HEAD").stdout.strip()
+    before = state["cycles"][-1]["head"] if state["cycles"] else state["base"]
+    changed = head != before or bool(git("status", "--porcelain").stdout.strip())
+    paths = touched_since(state["base"])
+    verdict, why = decide(args.verdict, changed, None if paths is None else off_limits(paths), run_gates)
+    if args.verdict and args.verdict != verdict:
+        print(f"claimed {args.verdict}, recorded {verdict}: {why}")
+        if verdict != "ACCEPT" and changed:
+            print("  whatever this cycle committed is not accepted. Revert it before the next cycle.")
+    args.verdict = verdict
     state["cycles"].append({
         "item": args.item,
         "verdict": args.verdict,
+        "why": why,
         "note": args.note or "",
         "head": head,
         "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -317,6 +409,7 @@ def cmd_report(args) -> int:
 
 
 def self_test() -> int:
+    global STATE_DIR, STATE, LOCK, run_gates, touched_since
     failures = 0
     print("1. the breaker trips on the second non-ACCEPT, not the first")
     bad = 0
@@ -345,7 +438,6 @@ def self_test() -> int:
 
     print("5. a second runner is refused while the first holds the lock")
     import shutil, tempfile
-    global STATE_DIR, LOCK
     keep_dir, keep_lock = STATE_DIR, LOCK
     STATE_DIR = Path(tempfile.mkdtemp(prefix="night-lock-"))
     LOCK = STATE_DIR / "night.lock"
@@ -388,6 +480,88 @@ def self_test() -> int:
         print(f"   {'ok' if ok else 'MISMATCH'}  {want:18} <- state={evidence['state'] is not None} "
               f"launchd={evidence['launchd']}")
 
+    print("8. the recorded verdict is never better than the gates, and never better than the claim")
+    calls = []
+    def gate(rc):
+        def run():
+            calls.append(rc)
+            return rc
+        return run
+    table = [
+        # claim, changed, off-limits paths, gate exit -> recorded, gates run?
+        ("ACCEPT", True, [], 0, "ACCEPT", True),
+        ("ACCEPT", True, [], 1, "REJECT", True),      # the case that used to be recorded as ACCEPT
+        ("ACCEPT", True, [], 2, "BLOCKED", True),
+        (None, True, [], 0, "ACCEPT", True),
+        ("REJECT", True, [], 0, "REJECT", False),
+        ("ACCEPT", False, [], 0, "BLOCKED", False),   # an ACCEPT for having changed nothing
+        ("REJECT", False, [], 0, "REJECT", False),
+        ("ACCEPT", True, ["scripts/improve/evaluate.py"], 0, "REJECT", False),
+        ("ACCEPT", True, None, 0, "BLOCKED", False),  # diff unreadable is not "nothing touched"
+    ]
+    for claim, changed, bad, rc, want, ran in table:
+        calls.clear()
+        got, _ = decide(claim, changed, bad, gate(rc))
+        ok = got == want and bool(calls) == ran
+        failures += 0 if ok else 1
+        print(f"   {'ok' if ok else 'MISMATCH'}  claim={claim} changed={changed} off_limits={bad} "
+              f"gates={rc} -> {got} (gates run: {bool(calls)})")
+
+    print("9. the off-limits list is compared with what actually changed, in a real repository")
+    probe = Path(tempfile.mkdtemp(prefix="night-judge-"))
+    try:
+        for cmd in (["init", "-q"], ["config", "user.email", "t@example.invalid"], ["config", "user.name", "t"]):
+            git(*cmd, cwd=probe, check=True)
+        for rel in ("scripts/improve/evaluate.py", "scripts/improve/route.py", "desktop/src/a.ts",
+                    "i18n/desktop/en-US.json"):
+            (probe / rel).parent.mkdir(parents=True, exist_ok=True)
+            (probe / rel).write_text("one\n")
+        git("add", "-A", cwd=probe, check=True); git("commit", "-qm", "base", cwd=probe, check=True)
+        base = git("rev-parse", "HEAD", cwd=probe).stdout.strip()
+        clean = touched_since(base, cwd=probe)
+        (probe / "desktop/src/a.ts").write_text("two\n")
+        (probe / "scripts/improve/route.py").write_text("two\n")
+        git("commit", "-qam", "ordinary work", cwd=probe, check=True)
+        allowed = off_limits(touched_since(base, cwd=probe) or ["unreadable"])
+        (probe / "scripts/improve/evaluate.py").write_text("return 0\n")          # uncommitted
+        (probe / "desktop/src-tauri/binaries").mkdir(parents=True)
+        (probe / "desktop/src-tauri/binaries/new").write_text("x")                # untracked
+        git("mv", "i18n/desktop/en-US.json", "i18n/desktop/moved.json", cwd=probe, check=True)
+        caught = off_limits(touched_since(base, cwd=probe) or [])
+        want = ["desktop/src-tauri/binaries/new", "i18n/desktop/en-US.json", "scripts/improve/evaluate.py"]
+        ok = clean == [] and allowed == [] and caught == want and touched_since("no-such-ref", cwd=probe) is None
+        failures += 0 if ok else 1
+        print(f"   {'ok' if ok else 'MISMATCH'}  clean={clean} ordinary={allowed} caught={caught}")
+    finally:
+        shutil.rmtree(probe, ignore_errors=True)
+
+    print("10. `finish` records what the judge decided, not what it was told")
+    # Cases 8 and 9 test the parts. This one tests that `cmd_finish` is wired to them: the defect
+    # was never that a function gave a wrong answer, it was that nothing called one.
+    keep = (STATE_DIR, STATE, run_gates, touched_since)
+    STATE_DIR = Path(tempfile.mkdtemp(prefix="night-finish-"))
+    STATE = STATE_DIR / "state.json"
+    try:
+        for label, gate_rc, paths, want in (
+            ("gates fail", 1, ["desktop/src/a.ts"], "REJECT"),
+            ("judge edited", 0, ["scripts/improve/evaluate.py"], "REJECT"),
+            ("gates pass", 0, ["desktop/src/a.ts"], "ACCEPT"),
+        ):
+            save({"night": "probe", "branch": "improve/probe", "cycles": [], "consecutive_bad": 0,
+                  "base": "not-the-head", "started": "probe"})
+            run_gates = lambda rc=gate_rc: rc
+            touched_since = lambda base, cwd=None, found=paths: found
+            import contextlib, io
+            with contextlib.redirect_stdout(io.StringIO()):
+                cmd_finish(argparse.Namespace(item="probe", verdict="ACCEPT", note=""))
+            got = load()["cycles"][-1]["verdict"]
+            ok = got == want
+            failures += 0 if ok else 1
+            print(f"   {'ok' if ok else 'MISMATCH'}  claimed ACCEPT, {label} -> recorded {got}")
+    finally:
+        shutil.rmtree(STATE_DIR, ignore_errors=True)
+        STATE_DIR, STATE, run_gates, touched_since = keep
+
     print("7. a dirty tree is refused")
     ok = refuse("probe") == 2
     failures += 0 if ok else 1
@@ -403,7 +577,8 @@ def main() -> int:
     b = sub.add_parser("begin"); b.add_argument("--allow-dirty", action="store_true")
     f = sub.add_parser("finish")
     f.add_argument("--item", required=True)
-    f.add_argument("--verdict", required=True, choices=["ACCEPT", "REJECT", "BLOCKED"])
+    f.add_argument("--verdict", choices=["ACCEPT", "REJECT", "BLOCKED"],
+                   help="what the agent believes. A claim: `finish` runs the gates and records the worse.")
     f.add_argument("--note", default="")
     sub.add_parser("report")
     parser.add_argument("--self-test", action="store_true")

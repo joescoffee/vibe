@@ -93,7 +93,8 @@ human owns are marked and skipped.
 
 ### `evaluate.py` — the gate
 
-Sixteen checks across four Cargo workspaces and two Node projects. `chore ci` runs nine of them:
+Checks across four Cargo workspaces and two Node projects; `evaluate.py --list` names them, and
+no count is written here because the last two went stale. `chore ci` runs a subset:
 it never compiles `server/` and never reaches `handoff/`, and both have shipped defects that
 nothing mechanical would have caught.
 

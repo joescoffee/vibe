@@ -31,7 +31,13 @@ concurrency:
 jobs:
     # Built on Linux on purpose: the iroh client pulls in `ring`, which compiles C
     # for wasm32, and the macOS runners' Apple clang has no wasm target.
+    # This fork has no GitHub Pages site, so `configure-pages` failed on every push that touched
+    # the website -- a workflow that is always red, which teaches everyone to stop reading red.
+    # Whether to publish one is the open `pwa-origin` decision. Until someone sets the repository
+    # variable PAGES_ENABLED to `true`, this is skipped rather than failed; `build` and `deploy`
+    # need this job, so they skip with it.
     pwa:
+        if: vars.PAGES_ENABLED == 'true'
         runs-on: ubuntu-latest
         steps:
             - name: Checkout

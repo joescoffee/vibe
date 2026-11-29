@@ -1,9 +1,18 @@
 name: Lint Rust
 
 on:
-    # push:
-    #   branches:
-    #     - main
+    # Also on push to main. Every change between 2026-10-05 and 2026-11-28 was merged locally and
+    # pushed, never opened as a pull request, so this workflow did not run once in that time and
+    # the only thing judging main was the weekly gate.
+    push:
+        branches:
+            - main
+        paths:
+            - '.github/workflows/lint_rust.yml'
+            - 'desktop/src-tauri/**'
+            - 'crates/**'
+            - 'Cargo.toml'
+            - 'Cargo.lock'
     pull_request:
         paths:
             - '.github/workflows/lint_rust.yml'

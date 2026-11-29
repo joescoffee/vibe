@@ -204,7 +204,9 @@ would be rejected.
 
 ## CI reality
 
-Three workflows run on pull requests, split so a change pays only for what it touches:
+Four workflows run on pull requests **and on pushes to `main`**, split so a change pays only for
+what it touches. The push trigger is not redundant: between 2026-10-05 and 2026-11-28 every change
+was merged locally and pushed, no pull request was opened, and none of these ran once.
 
 | Workflow | Fires on | Runs |
 |---|---|---|
@@ -212,7 +214,7 @@ Three workflows run on pull requests, split so a change pays only for what it to
 | `ci.yml` | `desktop/src/**`, `i18n/**`, `website/**`, `scripts/**`, `chorefile` | eslint, `chore check-types`, `chore check-i18n`, `chore test` |
 | `server-tests.yml` | `server/**` | `chore fetch-libs`, then `cargo test --all` in that workspace |
 | `handoff.yml` | `handoff/**` | `fmt`, `clippy -D warnings` and tests for `handoff/wasm`, the same for `handoff/probe`, and the PWA's pairing tests |
-| `gates.yml` | weekly, and `workflow_dispatch` | `scripts/improve/evaluate.py` — all seventeen gates, no path filter |
+| `gates.yml` | weekly, and `workflow_dispatch` | `scripts/improve/evaluate.py` — every gate (`--list` names them), no path filter |
 
 Together they cover every task in `chore ci`. `ci.yml` runs the tasks individually rather than
 calling `chore ci`, because that task's `lint` also shells out to cargo — which belongs to
@@ -270,12 +272,12 @@ draw it, so the other two cannot pass by reading their own input.
 ## The regular improvement loop
 
 `scripts/improve/` is a PDCA cycle over this repo. `chore improve` names the next backlog item and
-the poteto-mode playbook it routes to; `chore gates` runs all seventeen checks and answers ACCEPT
+the poteto-mode playbook it routes to; `chore gates` runs every check and answers ACCEPT
 (exit 0), REJECT (1) or BLOCKED (2). Weekly, `gates.yml` runs the same gate with nothing
 path-filtered out — which is the point, because the three PR workflows are scoped and a change in
 `desktop/src/` that breaks `handoff/pwa` is invisible to all of them.
 
-`chore ci` covers nine of the seventeen. It never compiles `server/` and never reaches `handoff/`.
+`chore ci` covers a subset. It never compiles `server/` and never reaches `handoff/`.
 
 Both levers self-test inside `chore ci` (`chore improve-selftest`). `evaluate.py --self-test`
 proves all three verdicts are reachable; `route.py --self-test` proves a banned or missing playbook

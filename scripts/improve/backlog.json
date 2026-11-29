@@ -89,7 +89,7 @@
       "class": "test-infrastructure",
       "routes_to": "bug-fix.md",
       "needs_human": false,
-      "blocked_by": "PR #11 must land first; it holds night.py"
+      "blocked_by": null
     },
     {
       "id": "night-branch-has-no-defined-base",
@@ -99,7 +99,7 @@
       "class": "test-infrastructure",
       "routes_to": "bug-fix.md",
       "needs_human": false,
-      "blocked_by": "PR #11 must land first; it holds night.py"
+      "blocked_by": null
     },
     {
       "id": "doctor-healthchecks-the-first-port",
@@ -205,7 +205,7 @@
       "class": "test-infrastructure",
       "routes_to": "feature.md",
       "needs_human": false,
-      "blocked_by": "PR #11 must land first; it holds evaluate.py"
+      "blocked_by": null
     },
     {
       "id": "fixture-at-sixteen",
@@ -224,7 +224,7 @@
       "class": "test-infrastructure",
       "routes_to": "bug-fix.md",
       "needs_human": false,
-      "blocked_by": "PR #11 must land first; it holds night.py"
+      "blocked_by": null
     }
   ]
 }

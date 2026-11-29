@@ -276,9 +276,10 @@ task ci {
 
 # The gate a regular improvement run must pass before it may commit.
 #
-# `ci` above is the pull-request gate: nine checks, fast, scoped to what a PR touches. It never
+# `ci` above is the pull-request gate: fast, scoped to what a PR touches. It never
 # compiles `server/` and never reaches `handoff/`, and both have shipped defects that nothing
-# mechanical would have caught. This runs all sixteen and answers once -- ACCEPT, REJECT or
+# mechanical would have caught. This runs every gate (`evaluate.py --list` names them; a count
+# written here went stale twice) and answers once -- ACCEPT, REJECT or
 # BLOCKED -- with the verdict in the exit code, which is what makes it a gate rather than a report.
 task gates {
     uv run scripts/improve/evaluate.py
